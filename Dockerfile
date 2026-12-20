@@ -20,7 +20,7 @@ COPY static ./static
 RUN hugo --gc --minify --cleanDestinationDir
 
 # Stage 2: Build pure-stdlib static Go binary with embedded public/
-FROM golang:1.24-alpine AS go-builder
+FROM golang:1.25-alpine AS go-builder
 WORKDIR /src
 COPY go.mod embed.go ./
 COPY cmd ./cmd
