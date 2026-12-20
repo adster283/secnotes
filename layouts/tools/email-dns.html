@@ -1,0 +1,69 @@
+{{ define "main" }}
+<div class="tool-shell" id="tool-email-dns">
+  <div class="page-header" style="margin-bottom:1.1rem;">
+    <div class="article-meta" style="margin-bottom:0.45rem;">
+      <a href="{{ "/tools/" | relURL }}" class="badge badge-cyan">← All Tools</a>
+      <span class="badge badge-cyan">🌐 LIVE LOOKUP · CLOUDFLARE 1.1.1.1 DoH</span>
+      <a href="{{ "/tools/email-analyzer/" | relURL }}" class="badge badge-muted">Email Header Analyzer →</a>
+    </div>
+    <h1>Email DNS Security Auditor</h1>
+    <p>Live check for <strong>MX, SPF (recursive &amp; void lookup counters), DKIM key hygiene, DMARC alignment &amp; pass logic, MTA-STS, TLS-RPT, DANE/DNSSEC, BIMI &amp; DNSBL blocklists</strong> — graded A–F with inline ⓘ guide drawers and actionable fixes.</p>
+  </div>
+
+  <div class="privacy-banner privacy-live">
+    <strong>🌐 Data &amp; Privacy Disclosure:</strong> Clicking <em>Audit Domain</em> sends <strong>only the domain name</strong> (and optional DKIM selector) directly from your browser to Cloudflare's public DNS-over-HTTPS resolver (<code>cloudflare-dns.com</code>). The optional <em>Check Threat Feeds</em> button queries same-origin <code>/api/intel</code> on demand. <strong>Nothing is stored or logged by secnotes.</strong>
+  </div>
+
+  <div class="tool-card-panel">
+    <div class="cve-hero-row">
+      <div class="cve-input-wrap" style="flex:2;">
+        <span class="cve-input-prompt">DNS://</span>
+        <input type="text" id="ed-domain" placeholder="example.com (or paste an email address)" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="cve-input-wrap" style="flex:1; min-width:170px;">
+        <span class="cve-input-prompt">DKIM:</span>
+        <input type="text" id="ed-selector" placeholder="optional selector" autocomplete="off" spellcheck="false">
+      </div>
+      <button type="button" id="ed-run" class="btn-solid cve-go-btn">🛡 Audit Domain</button>
+    </div>
+    <div class="cve-quick-chips" style="margin-top:0.65rem;">
+      <span class="metric-dim mono">Try:</span>
+      <button type="button" class="mini-tab" data-demo-domain="microsoft.com">microsoft.com</button>
+      <button type="button" class="mini-tab" data-demo-domain="ncsc.govt.nz">ncsc.govt.nz</button>
+      <button type="button" class="mini-tab" data-demo-domain="github.com">github.com</button>
+      <button type="button" class="mini-tab" data-demo-domain="cloudflare.com">cloudflare.com</button>
+    </div>
+  </div>
+
+  <div id="ed-status" class="metric-dim mono" style="margin-top:0.75rem;"></div>
+
+  <div id="ed-results" class="tool-results is-hidden">
+    <!-- Grade & Summary Banner -->
+    <div class="tool-section-card dns-grade-banner">
+      <div class="dns-grade-left">
+        <div id="ed-grade" class="dns-grade-badge">A</div>
+        <div>
+          <h3 id="ed-domain-title" style="margin:0;">—</h3>
+          <div id="ed-summary-tags" class="triage-tag-strip" style="margin-top:0.4rem;"></div>
+        </div>
+      </div>
+      <div class="tool-inline-pivots">
+        <a id="ed-pivot-intel" class="mini-tab" href="#">🔍 Domain Threat Triage ↗</a>
+        <button type="button" id="ed-share" class="btn-outline" style="padding:0.3rem 0.65rem; font-size:0.76rem;">🔗 Share Link</button>
+      </div>
+    </div>
+
+    <!-- Actionable Findings -->
+    <div class="tool-section-card">
+      <h3>Security Posture &amp; Remediation Hints</h3>
+      <div id="ed-hints" class="hint-list"></div>
+    </div>
+
+    <!-- Detailed Record Cards -->
+    <div id="ed-records" class="dns-records-grid"></div>
+  </div>
+</div>
+
+{{ $js := resources.Get "js/tool-email-dns.js" | minify | fingerprint }}
+<script defer src="{{ $js.RelPermalink }}" integrity="{{ $js.Data.Integrity }}"></script>
+{{ end }}

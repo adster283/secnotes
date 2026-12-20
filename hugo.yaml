@@ -1,0 +1,62 @@
+baseURL: /
+languageCode: en-us
+title: secnotes
+enableGitInfo: false
+enableRobotsTXT: true
+
+outputs:
+  home:
+    - HTML
+    - RSS
+    - JSON
+
+taxonomies:
+  tag: tags
+
+menus:
+  main:
+    - name: Home
+      url: /
+      weight: 1
+    - name: Hunting
+      url: /hunting/
+      weight: 2
+    - name: Tools
+      url: /tools/
+      weight: 3
+    - name: Guides
+      url: /guides/
+      weight: 4
+    - name: Resources
+      url: /wiki/
+      weight: 5
+    - name: Docs
+      url: /docs/
+      weight: 6
+
+markup:
+  highlight:
+    codeFences: true
+    guessSyntax: true
+    noClasses: true
+    style: github-dark
+    tabWidth: 2
+  goldmark:
+    renderer:
+      unsafe: true
+    parser:
+      attribute:
+        block: true
+        title: true
+  tableOfContents:
+    startLevel: 2
+    endLevel: 3
+    ordered: false
+
+params:
+  tagline: "Live threat radar, Defender/Sentinel KQL hunting workbench, technical guides, and privacy-first SOC tools."
+  repoURL: "https://github.com/adster283/secnotes-2.0"
+  kevLimitHome: 25
+  critCveLimitHome: 100
+  newsLimitHome: 12
+  breachLimitHome: 10

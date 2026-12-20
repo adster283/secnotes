@@ -1,0 +1,66 @@
+{{ define "main" }}
+<div class="tool-shell" id="tool-ioc-extractor">
+  <div class="page-header" style="margin-bottom:1.1rem;">
+    <div class="article-meta" style="margin-bottom:0.45rem;">
+      <a href="{{ "/tools/" | relURL }}" class="badge badge-cyan">← All Tools</a>
+      <span class="badge badge-accent">🔒 100% IN-BROWSER · ZERO NETWORK CALLS</span>
+      <a href="{{ "/tools/ip-domain/" | relURL }}" class="badge badge-muted">🔍 Unified IOC Triage →</a>
+    </div>
+    <h1>IOC Extractor &amp; Defanger / Refanger</h1>
+    <p>Paste messy incident tickets, SIEM alerts, firewall logs, or threat advisories. Automatically extracts and deduplicates <strong>Public/Private IPs, Domains, URLs, Emails, SHA-256 / SHA-1 / MD5 Hashes, and CVEs</strong> — with 1-click safe defanging for Teams/Slack reports, refanging, and instant Defender XDR / Sentinel bulk sweep KQL.</p>
+  </div>
+
+  <div class="privacy-banner privacy-local">
+    <strong>🔒 Data &amp; Privacy Disclosure:</strong> All text parsing, extraction, defanging, refanging, and KQL generation runs <strong>100% locally in your browser</strong>. <strong>Nothing is transmitted to any server and nothing is stored</strong> unless you explicitly click a pivot link to look up an individual IOC or CVE.
+  </div>
+
+  <div class="tool-card-panel">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.5rem;">
+      <label for="ie-input" class="mono" style="font-size:0.82rem; font-weight:600;">Raw Logs, Ticket Notes, Email or Advisory Text</label>
+      <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+        <button type="button" id="ie-sample" class="mini-tab">Load Sample Incident</button>
+        <button type="button" id="ie-defang-raw" class="mini-tab" title="Defang URLs/IPs/domains directly in the text box">🛡 Defang Text</button>
+        <button type="button" id="ie-refang-raw" class="mini-tab" title="Restore hxxp/[.] back to live format">🔓 Refang Text</button>
+        <button type="button" id="ie-clear" class="mini-tab">Clear</button>
+      </div>
+    </div>
+    <textarea id="ie-input" rows="7" class="tool-textarea mono" placeholder="Paste raw firewall logs, phishing headers, advisory text, or defanged IOCs (e.g. hxxps://evil[.]example/drop.exe, 185[.]220[.]101[.]45, CVE-2025-29927, SHA256 hashes)..."></textarea>
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-top:0.65rem;">
+      <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+        <button type="button" id="ie-extract" class="btn-solid">✂ Extract All IOCs</button>
+        <label class="mono" style="font-size:0.78rem; display:inline-flex; align-items:center; gap:0.35rem; cursor:pointer;">
+          <input type="checkbox" id="ie-output-defang" checked> Defang output lists (safe for tickets/chat)
+        </label>
+      </div>
+      <span id="ie-summary" class="metric-dim mono" style="font-size:0.78rem;">Ready — paste text above.</span>
+    </div>
+  </div>
+
+  <div id="ie-results" class="tool-results is-hidden">
+    <div id="ie-counts" class="triage-tag-strip" style="margin-bottom:0.85rem;"></div>
+    <div id="ie-grid" class="dns-records-grid"></div>
+
+    <!-- 1-Click Bulk Defender / Sentinel KQL Sweep -->
+    <div class="tool-section-card" id="ie-kql-card">
+      <div class="tool-section-head">
+        <h3>Bulk Extracted IOC Sweep KQL</h3>
+        <div style="display:flex; gap:0.45rem; align-items:center; flex-wrap:wrap;">
+          <div class="mini-tabs" role="group" aria-label="Platform">
+            <button type="button" class="mini-tab active" data-ie-plat="xdr">Defender XDR</button>
+            <button type="button" class="mini-tab" data-ie-plat="sentinel">Sentinel</button>
+          </div>
+          <div class="mini-tabs" role="group" aria-label="Tenancy">
+            <button type="button" class="mini-tab active" data-ie-tenant="single">Single-Tenant</button>
+            <button type="button" class="mini-tab" data-ie-tenant="multi">Multi-Tenant</button>
+          </div>
+          <button type="button" id="ie-copy-kql" class="btn-solid" style="padding:0.3rem 0.7rem; font-size:0.78rem;">⎘ Copy KQL</button>
+        </div>
+      </div>
+      <pre class="builder-code tool-code-box"><code id="ie-kql"></code></pre>
+    </div>
+  </div>
+</div>
+
+{{ $js := resources.Get "js/tool-ioc-extractor.js" | minify | fingerprint }}
+<script defer src="{{ $js.RelPermalink }}" integrity="{{ $js.Data.Integrity }}"></script>
+{{ end }}

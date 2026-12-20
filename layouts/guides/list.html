@@ -1,0 +1,42 @@
+{{ define "main" }}
+<div class="page-header">
+  <h1>{{ .Title }}</h1>
+  {{ with .Description }}<p>{{ . }}</p>{{ else }}{{ with .Params.summary }}<p>{{ . }}</p>{{ end }}{{ end }}
+</div>
+
+{{ if .Sections }}
+<!-- Top-level /guides/ showing each topic series -->
+<div class="card-grid">
+  {{ range .Sections.ByTitle }}
+  <article class="topic-card">
+    <div class="feed-card-meta">
+      <span class="badge badge-accent">GUIDE SERIES</span>
+      <span class="badge badge-muted">{{ len .RegularPages }} chapters</span>
+    </div>
+    <h2><a href="{{ .RelPermalink }}">{{ .Title }}</a></h2>
+    <p class="feed-card-summary">{{ .Params.summary | default .Summary | plainify }}</p>
+    <ul class="topic-chapters">
+      {{ range .RegularPages.ByWeight }}
+        <li><a href="{{ .RelPermalink }}">{{ .Title }}</a></li>
+      {{ end }}
+    </ul>
+  </article>
+  {{ end }}
+</div>
+{{ else }}
+<!-- Topic-level /guides/<topic>/ showing ordered chapters -->
+<div class="feed-list">
+  {{ range .RegularPages.ByWeight }}
+  <a class="feed-card" href="{{ .RelPermalink }}">
+    <div class="feed-card-meta">
+      <span class="badge badge-accent">CHAPTER</span>
+      <span>{{ .ReadingTime }} min read</span>
+      {{ with .Date }}<span>{{ .Format "2006-01-02" }}</span>{{ end }}
+    </div>
+    <h2 class="feed-card-title">{{ .Title }}</h2>
+    <p class="feed-card-summary">{{ .Params.summary | default (.Summary | plainify | truncate 180) }}</p>
+  </a>
+  {{ end }}
+</div>
+{{ end }}
+{{ end }}

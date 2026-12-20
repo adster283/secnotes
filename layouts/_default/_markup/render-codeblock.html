@@ -1,0 +1,8 @@
+{{- $lang := .Type | default "text" -}}
+<div class="code-block-wrap">
+  <div class="code-block-header">
+    <span class="code-lang">{{ $lang }}</span>
+    <button class="copy-btn" type="button">{{ if eq (lower $lang) "kql" }}Copy KQL{{ else }}Copy{{ end }}</button>
+  </div>
+  {{- transform.Highlight .Inner $lang .Options -}}
+</div>

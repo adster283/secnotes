@@ -1,0 +1,78 @@
+{{ define "main" }}
+{{ $siblings := .Parent.RegularPages.ByWeight }}
+<div class="docs-layout">
+  <!-- Left Chapter Sidebar (Desktop Sticky / Mobile Collapsible) -->
+  <aside class="sidebar" aria-label="Guide chapters">
+    <details class="mobile-drawer" open>
+      <summary class="mobile-drawer-summary">
+        <span>Chapters · {{ .Parent.Title }}</span>
+        <span class="drawer-chevron">▾</span>
+      </summary>
+      <div class="sidebar-label hide-mobile">{{ .Parent.Title }}</div>
+      <ul class="sidebar-nav">
+        {{ range $siblings }}
+        <li>
+          <a href="{{ .RelPermalink }}"{{ if eq .RelPermalink $.RelPermalink }} class="active"{{ end }}>{{ .Title }}</a>
+        </li>
+        {{ end }}
+      </ul>
+    </details>
+  </aside>
+
+  <!-- Main Article -->
+  <article class="article-wrap article-wrap-guide prose">
+    <div class="article-meta article-meta-bar">
+      <div class="article-meta-left">
+        <a href="{{ .Parent.RelPermalink }}" class="badge badge-accent">{{ .Parent.Title }}</a>
+        <span>{{ .ReadingTime }} min read</span>
+        {{ with .Date }}<span>Updated {{ .Format "2006-01-02" }}</span>{{ end }}
+      </div>
+      <button type="button" id="wide-mode-toggle" class="mini-tab" title="Toggle focus wide reading mode (hides sidebars)">⇔ Focus Mode</button>
+    </div>
+    <h1>{{ .Title }}</h1>
+    {{ .Content }}
+
+    <!-- Prev / Next Chapter Pager -->
+    {{ $prev := false }}
+    {{ $next := false }}
+    {{ $found := false }}
+    {{ range $siblings }}
+      {{ if $found }}
+        {{ if not $next }}{{ $next = . }}{{ end }}
+      {{ else if eq .RelPermalink $.RelPermalink }}
+        {{ $found = true }}
+      {{ else }}
+        {{ $prev = . }}
+      {{ end }}
+    {{ end }}
+    {{ if or $prev $next }}
+    <nav class="pager" aria-label="Chapter navigation">
+      <div>
+        {{ with $prev }}
+        <a class="pager-link" href="{{ .RelPermalink }}">
+          <span class="pager-dir">← Previous</span>
+          <span class="pager-title">{{ .Title }}</span>
+        </a>
+        {{ end }}
+      </div>
+      <div>
+        {{ with $next }}
+        <a class="pager-link next" href="{{ .RelPermalink }}">
+          <span class="pager-dir">Next →</span>
+          <span class="pager-title">{{ .Title }}</span>
+        </a>
+        {{ end }}
+      </div>
+    </nav>
+    {{ end }}
+  </article>
+
+  <!-- Right Sticky TOC -->
+  {{ if .TableOfContents }}
+  <aside class="toc-sidebar" aria-label="On this page">
+    <div class="sidebar-label">On this page</div>
+    {{ .TableOfContents }}
+  </aside>
+  {{ end }}
+</div>
+{{ end }}

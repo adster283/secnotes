@@ -1,0 +1,33 @@
+{{- $codes := . | default slice -}}
+{{- $tactics := slice -}}
+{{- range $codes -}}
+  {{- $c := upper (string .) -}}
+  {{- if or (hasPrefix $c "T1190") (hasPrefix $c "T1133") (hasPrefix $c "T1566") (hasPrefix $c "T1195") (hasPrefix $c "T1078") -}}
+    {{- $tactics = $tactics | append "Initial Access" -}}
+  {{- end -}}
+  {{- if or (hasPrefix $c "T1059") (hasPrefix $c "T1204") (hasPrefix $c "T1218") -}}
+    {{- $tactics = $tactics | append "Execution" -}}
+  {{- end -}}
+  {{- if or (hasPrefix $c "T1053") (hasPrefix $c "T1543") (hasPrefix $c "T1546") (hasPrefix $c "T1547") (hasPrefix $c "T1098") (hasPrefix $c "T1505") (hasPrefix $c "T1136") -}}
+    {{- $tactics = $tactics | append "Persistence" -}}
+  {{- end -}}
+  {{- if or (hasPrefix $c "T1068") (hasPrefix $c "T1548") -}}
+    {{- $tactics = $tactics | append "Privilege Escalation" -}}
+  {{- end -}}
+  {{- if or (hasPrefix $c "T1562") (hasPrefix $c "T1564") (hasPrefix $c "T1070") (hasPrefix $c "T1027") (hasPrefix $c "T1218") -}}
+    {{- $tactics = $tactics | append "Defense Evasion" -}}
+  {{- end -}}
+  {{- if or (hasPrefix $c "T1003") (hasPrefix $c "T1110") (hasPrefix $c "T1528") (hasPrefix $c "T1552") (hasPrefix $c "T1556") (hasPrefix $c "T1558") -}}
+    {{- $tactics = $tactics | append "Credential Access" -}}
+  {{- end -}}
+  {{- if or (hasPrefix $c "T1114") (hasPrefix $c "T1560") (hasPrefix $c "T1530") (hasPrefix $c "T1005") -}}
+    {{- $tactics = $tactics | append "Collection" -}}
+  {{- end -}}
+  {{- if or (hasPrefix $c "T1567") (hasPrefix $c "T1048") (hasPrefix $c "T1041") -}}
+    {{- $tactics = $tactics | append "Exfiltration" -}}
+  {{- end -}}
+  {{- if or (hasPrefix $c "T1486") (hasPrefix $c "T1490") -}}
+    {{- $tactics = $tactics | append "Impact" -}}
+  {{- end -}}
+{{- end -}}
+{{- return ($tactics | uniq) -}}

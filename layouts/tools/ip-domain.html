@@ -1,0 +1,114 @@
+{{ define "main" }}
+<div class="tool-shell" id="tool-ip-domain">
+  <div class="page-header" style="margin-bottom:1.1rem;">
+    <div class="article-meta" style="margin-bottom:0.45rem;">
+      <a href="{{ "/tools/" | relURL }}" class="badge badge-cyan">← All Tools</a>
+      <span class="badge badge-cyan">🌐 LIVE LOOKUP · TIERED MULTI-API + SHARED CACHE</span>
+      <a href="{{ "/tools/ioc-extractor/" | relURL }}" class="badge badge-muted">✂ IOC Extractor →</a>
+      <a href="{{ "/tools/email-dns/" | relURL }}" class="badge badge-muted">🛡 Email DNS →</a>
+    </div>
+    <h1>Unified IOC &amp; File Hash Triage</h1>
+    <p>One-stop analyst triage for <strong>IPs, Domains, URLs, and MD5 / SHA-1 / SHA-256 File Hashes</strong>. Aggregates VirusTotal, AbuseIPDB, IPinfo (with automatic <code>ipwho.is</code> fallback), OPSWAT MetaDefender, MalwareBazaar, ThreatFox, URLhaus, URLScan.io, AlienVault OTX, Shodan InternetDB, GreyNoise, RDAP &amp; DNS — with 1-click sandbox pivots, per-source rate-limit fallbacks, and Defender/Sentinel KQL sweeps.</p>
+  </div>
+
+  <div class="privacy-banner privacy-live">
+    <strong>🌐 Data &amp; Privacy Disclosure:</strong>
+    <strong>Files dropped below never leave your device</strong> — SHA-256, SHA-1, and MD5 hashes are computed 100% locally in your browser.
+    Clicking <em>Triage</em> sends <strong>only the submitted IP, domain, URL, or hash string</strong> to the secnotes Cloudflare Worker (which queries upstream threat-intel APIs).
+    <strong>Storage:</strong> Results are cached temporarily at the Cloudflare edge (6h for IPs/domains, 24h for immutable hashes) to share free-tier quotas across analysts, plus optional non-secret history in your browser cache. Zero user analytics, accounts, or database logging. Private RFC1918 IPs are blocked from external lookups automatically.
+  </div>
+
+  <div class="tool-card-panel">
+    <div class="cve-hero-row">
+      <div class="cve-input-wrap" style="flex:1;">
+        <span class="cve-input-prompt">IOC://</span>
+        <input type="text" id="id-input" placeholder="IP (1.1.1.1), domain (microsoft.com), URL, or MD5 / SHA-1 / SHA-256 hash..." autocomplete="off" spellcheck="false">
+      </div>
+      <button type="button" id="id-run" class="btn-solid cve-go-btn">🔍 Triage</button>
+    </div>
+
+    <!-- Local-only drag-and-drop file hasher -->
+    <div id="id-file-drop" class="file-hash-drop" tabindex="0" role="button" aria-label="Drop a file to hash locally in browser">
+      <input type="file" id="id-file-input" class="is-hidden">
+      <div class="file-hash-drop-inner">
+        <span class="file-hash-icon">🔒</span>
+        <div>
+          <strong>Drop a suspicious file here to hash locally</strong> <span class="badge badge-accent">0 Bytes Uploaded</span>
+          <div class="metric-dim" style="font-size:0.78rem; margin-top:0.15rem;">Computes SHA-256, SHA-1 &amp; MD5 in-browser via Web Crypto — raw file contents never leave your machine.</div>
+        </div>
+        <button type="button" id="id-file-pick" class="btn-outline" style="margin-left:auto; padding:0.32rem 0.72rem; font-size:0.78rem;">Choose File</button>
+      </div>
+      <div id="id-file-hashes" class="file-hash-output is-hidden"></div>
+    </div>
+
+    <div class="cve-quick-chips" style="margin-top:0.7rem;">
+      <span class="metric-dim mono">Try:</span>
+      <button type="button" class="mini-tab" data-demo-q="1.1.1.1">1.1.1.1 (Benign IP)</button>
+      <button type="button" class="mini-tab" data-demo-q="microsoft.com">microsoft.com (Popular)</button>
+      <button type="button" class="mini-tab" data-demo-q="ncsc.govt.nz">ncsc.govt.nz</button>
+      <button type="button" class="mini-tab" data-demo-q="44d88612fea8a8f36de82e1278abb02f">EICAR Test Hash (MD5)</button>
+    </div>
+
+    <div id="id-recent-wrap" class="cve-quick-chips is-hidden" style="margin-top:0.5rem;"></div>
+  </div>
+
+  <div id="id-status" class="metric-dim mono" style="margin-top:0.75rem;"></div>
+
+  <div id="id-results" class="tool-results is-hidden">
+    <!-- Easy-to-Read Triage Tags Header -->
+    <div class="tool-section-card">
+      <div class="tool-section-head">
+        <div style="min-width:0;">
+          <div style="display:flex; flex-wrap:wrap; gap:0.4rem; align-items:center;">
+            <span id="id-type-badge" class="badge badge-cyan">IP</span>
+            <span id="id-freshness-badge" class="badge badge-muted">Live</span>
+          </div>
+          <h2 id="id-title" class="mono" style="margin:0.35rem 0 0; font-size:1.2rem; word-break:break-all;">—</h2>
+        </div>
+        <div style="display:flex; gap:0.4rem; align-items:center; flex-wrap:wrap;">
+          <button type="button" id="id-refresh" class="btn-outline" style="padding:0.25rem 0.6rem; font-size:0.75rem;" title="Bypass shared edge cache and fetch live upstream data">↻ Force Refresh</button>
+          <button type="button" id="id-share" class="btn-outline" style="padding:0.25rem 0.6rem; font-size:0.75rem;">🔗 Share</button>
+        </div>
+      </div>
+
+      <div id="id-tags" class="triage-tag-strip" style="margin-top:0.85rem;"></div>
+
+      <!-- Contextual External Triage Pills -->
+      <div style="margin-top:0.85rem;">
+        <div class="metric-dim mono" style="font-size:0.72rem; text-transform:uppercase; letter-spacing:0.06em; margin-bottom:0.35rem;">Contextual External Triage &amp; Sandboxes</div>
+        <div id="id-pivots" class="tool-inline-pivots"></div>
+      </div>
+
+      <div id="id-sources-line" class="metric-dim mono" style="margin-top:0.75rem; font-size:0.75rem;"></div>
+    </div>
+
+    <!-- Per-source HTTP 429 / Unconfigured Fallback Blocks -->
+    <div id="id-fallbacks" class="is-hidden"></div>
+
+    <!-- Detail Grid -->
+    <div class="dns-records-grid" id="id-cards"></div>
+
+    <!-- 1-Click Defender XDR / Sentinel KQL Sweep -->
+    <div class="tool-section-card">
+      <div class="tool-section-head">
+        <h3>Defender XDR / Sentinel Sweep KQL</h3>
+        <div style="display:flex; gap:0.45rem; align-items:center; flex-wrap:wrap;">
+          <div class="mini-tabs" role="group" aria-label="KQL Platform">
+            <button type="button" class="mini-tab active" data-id-plat="xdr">Defender XDR</button>
+            <button type="button" class="mini-tab" data-id-plat="sentinel">Sentinel</button>
+          </div>
+          <div class="mini-tabs" role="group" aria-label="Tenancy Scope">
+            <button type="button" class="mini-tab active" data-id-tenant="single">Single-Tenant</button>
+            <button type="button" class="mini-tab" data-id-tenant="multi">Multi-Tenant</button>
+          </div>
+          <button type="button" id="id-copy-kql" class="btn-solid" style="padding:0.3rem 0.7rem; font-size:0.78rem;">⎘ Copy KQL</button>
+        </div>
+      </div>
+      <pre class="builder-code tool-code-box"><code id="id-kql"></code></pre>
+    </div>
+  </div>
+</div>
+
+{{ $js := resources.Get "js/tool-ip-domain.js" | minify | fingerprint }}
+<script defer src="{{ $js.RelPermalink }}" integrity="{{ $js.Data.Integrity }}"></script>
+{{ end }}

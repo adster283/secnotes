@@ -1,0 +1,94 @@
+{{ define "main" }}
+<div class="tool-shell" id="tool-secchef">
+  <div class="page-header" style="margin-bottom:1.1rem;">
+    <div class="article-meta" style="margin-bottom:0.45rem;">
+      <a href="{{ "/tools/" | relURL }}" class="badge badge-cyan">← All Tools</a>
+      <span class="badge badge-accent">🔒 100% IN-BROWSER · ZERO NETWORK CALLS</span>
+    </div>
+    <h1>SecChef <span class="metric-dim" style="font-weight:400;">(CyberChef-Lite)</span></h1>
+    <p>Chainable local decoder &amp; transformer for daily SOC triage: Base64, PowerShell <code>-EncodedCommand</code> (UTF-16LE), SafeLinks / Proofpoint / Mimecast unwrap, Entra JWT decode, IOC extraction &amp; defanging, SHA-256, and timestamp conversion.</p>
+  </div>
+
+  <div class="privacy-banner privacy-local">
+    <strong>🔒 Data &amp; Privacy Disclosure:</strong> Safe for tokens, PowerShell payloads, internal logs, and customer URLs — every operation executes <strong>100% locally in your browser</strong>. <strong>Zero data leaves your device and nothing is stored.</strong>
+  </div>
+
+  <div class="secchef-layout">
+    <!-- Operations Palette -->
+    <aside class="tool-section-card secchef-ops">
+      <h3>Operations <span class="metric-dim" style="font-size:0.75rem;">(click to add)</span></h3>
+      <div class="secchef-op-group">
+        <div class="secchef-group-label">Decode / Encode</div>
+        <button type="button" class="mini-tab" data-op="fromBase64">From Base64</button>
+        <button type="button" class="mini-tab" data-op="toBase64">To Base64</button>
+        <button type="button" class="mini-tab" data-op="psDecode">PowerShell -enc (UTF-16LE)</button>
+        <button type="button" class="mini-tab" data-op="urlDecode">URL Decode</button>
+        <button type="button" class="mini-tab" data-op="urlEncode">URL Encode</button>
+        <button type="button" class="mini-tab" data-op="fromHex">From Hex</button>
+        <button type="button" class="mini-tab" data-op="toHex">To Hex</button>
+        <button type="button" class="mini-tab" data-op="htmlDecode">HTML Entities Decode</button>
+        <button type="button" class="mini-tab" data-op="unicodeDecode">Unicode \uXXXX Decode</button>
+      </div>
+      <div class="secchef-op-group">
+        <div class="secchef-group-label">SOC / Threat Intel</div>
+        <button type="button" class="mini-tab" data-op="unwrapLinks">Unwrap SafeLinks / Proofpoint</button>
+        <button type="button" class="mini-tab" data-op="jwtDecode">Decode JWT (Entra / OAuth)</button>
+        <button type="button" class="mini-tab" data-op="extractIocs">Extract IOCs (IP/URL/Hash/CVE)</button>
+        <button type="button" class="mini-tab" data-op="defang">Defang IOCs (hxxp / [.])</button>
+        <button type="button" class="mini-tab" data-op="refang">Refang IOCs</button>
+      </div>
+      <div class="secchef-op-group">
+        <div class="secchef-group-label">Utilities &amp; Crypto</div>
+        <button type="button" class="mini-tab" data-op="timestamps">Convert Timestamps (Epoch/AD)</button>
+        <button type="button" class="mini-tab" data-op="sha256">SHA-256 Hash</button>
+        <button type="button" class="mini-tab" data-op="sha1">SHA-1 Hash</button>
+        <button type="button" class="mini-tab" data-op="jsonPretty">JSON Pretty Print</button>
+        <button type="button" class="mini-tab" data-op="sortUnique">Sort &amp; Deduplicate Lines</button>
+      </div>
+    </aside>
+
+    <!-- Main Workbench -->
+    <div class="secchef-main">
+      <!-- Active Recipe Chain -->
+      <div class="tool-section-card">
+        <div class="tool-section-head">
+          <h3>Recipe Chain <span id="sc-step-count" class="badge badge-cyan">0 steps</span></h3>
+          <div style="display:flex; gap:0.4rem;">
+            <button type="button" id="sc-sample-ps" class="mini-tab">Sample: PS -enc</button>
+            <button type="button" id="sc-sample-sl" class="mini-tab">Sample: SafeLinks</button>
+            <button type="button" id="sc-clear-recipe" class="mini-tab">Clear Recipe</button>
+          </div>
+        </div>
+        <div id="sc-recipe" class="secchef-recipe-bar">
+          <span class="metric-dim mono">Click an operation on the left to build a recipe chain (auto-bakes live).</span>
+        </div>
+      </div>
+
+      <!-- Input / Output Panes -->
+      <div class="secchef-io-grid">
+        <div class="tool-section-card">
+          <div class="tool-section-head">
+            <h3>Input</h3>
+            <span id="sc-in-stats" class="metric-dim mono" style="font-size:0.75rem;">0 chars</span>
+          </div>
+          <textarea id="sc-input" class="tool-textarea mono" rows="12" placeholder="Paste Base64, PowerShell -EncodedCommand, SafeLinks URL, JWT token, timestamps, or raw log text..."></textarea>
+        </div>
+
+        <div class="tool-section-card">
+          <div class="tool-section-head">
+            <h3>Output <span id="sc-status" class="metric-dim mono" style="font-size:0.75rem;"></span></h3>
+            <div style="display:flex; gap:0.4rem;">
+              <button type="button" id="sc-swap" class="mini-tab" title="Move output into input">⇄ Use as Input</button>
+              <button type="button" id="sc-copy" class="btn-solid" style="padding:0.25rem 0.65rem; font-size:0.76rem;">⎘ Copy</button>
+            </div>
+          </div>
+          <textarea id="sc-output" class="tool-textarea mono" rows="12" readonly placeholder="Baked output appears here..."></textarea>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+{{ $js := resources.Get "js/tool-secchef.js" | minify | fingerprint }}
+<script defer src="{{ $js.RelPermalink }}" integrity="{{ $js.Data.Integrity }}"></script>
+{{ end }}

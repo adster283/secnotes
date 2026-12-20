@@ -1,0 +1,17 @@
+# Local Dev / Staging Override
+# Usage:
+#   cp .env.example .env   # add optional threat-intel API keys (gitignored)
+#   docker compose -f compose.yml -f compose.dev.yml up --build
+services:
+  secnotes:
+    restart: "no"
+    environment:
+      SECNOTES_DEV_LOG: "true"
+      TRUST_PROXY: "false"
+    ports: !override
+      - "127.0.0.1:${SECNOTES_PORT:-8080}:8080"
+    volumes: !override
+      - secnotes-data-dev:/data
+
+volumes:
+  secnotes-data-dev:

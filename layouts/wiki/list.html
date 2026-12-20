@@ -1,0 +1,150 @@
+{{ define "main" }}
+{{ $categories := .RegularPages.ByWeight }}
+{{ $totalResources := 0 }}
+{{ $totalStarred := 0 }}
+{{ range $categories }}
+  {{ range .Params.groups }}
+    {{ range .items }}
+      {{ $totalResources = add $totalResources 1 }}
+      {{ if .star }}{{ $totalStarred = add $totalStarred 1 }}{{ end }}
+    {{ end }}
+  {{ end }}
+{{ end }}
+
+<div class="wiki-layout">
+  <!-- Left FMHY-Style Category Sidebar (Desktop Sticky / Mobile Collapsible) -->
+  <aside class="wiki-sidebar" aria-label="Wiki categories">
+    <details class="mobile-drawer" open>
+      <summary class="mobile-drawer-summary">
+        <span>Resource Categories ({{ len $categories }})</span>
+        <span class="drawer-chevron">▾</span>
+      </summary>
+      <div class="sidebar-label hide-mobile">Resource Index</div>
+      <ul class="sidebar-nav wiki-cat-nav">
+        <li>
+          <a href="{{ "/wiki/" | relURL }}" class="active">
+            <span class="wiki-nav-icon">◈</span>
+            <span>All Resources</span>
+            <span class="wiki-nav-count">{{ $totalResources }}</span>
+          </a>
+        </li>
+        {{ range $categories }}
+        {{ $catCount := 0 }}
+        {{ range .Params.groups }}{{ $catCount = add $catCount (len .items) }}{{ end }}
+        <li>
+          <a href="{{ .RelPermalink }}">
+            <span class="wiki-nav-icon">{{ .Params.icon | default "›" }}</span>
+            <span>{{ .Params.shortTitle | default .Title }}</span>
+            <span class="wiki-nav-count">{{ $catCount }}</span>
+          </a>
+        </li>
+        {{ end }}
+      </ul>
+    </details>
+  </aside>
+
+  <!-- Main Wiki Directory -->
+  <div class="wiki-main">
+    <div class="page-header wiki-header">
+      <div class="article-meta" style="margin-bottom:0.45rem;">
+        <span class="badge badge-accent">SECURITY RESOURCE WIKI</span>
+        <span class="badge badge-cyan">{{ $totalResources }} CURATED LINKS</span>
+        <span class="badge badge-warn">★ {{ $totalStarred }} TOP PICKS</span>
+      </div>
+      <h1>{{ .Title }}</h1>
+      {{ with .Description }}<p>{{ . }}</p>{{ end }}
+    </div>
+
+    <!-- FMHY-Style Instant Search & Filter Bar -->
+    <div class="filter-bar wiki-filter-bar">
+      <input id="wiki-search" class="filter-input" type="search" placeholder="Search all {{ $totalResources }} security tools, sandboxes, KQL repos, DFIR utilities, labs..." aria-label="Search wiki resources">
+      <div class="filter-pills" role="group" aria-label="Wiki quick filters">
+        <button type="button" class="filter-pill" id="wiki-star-toggle" data-wiki-star="false">★ Top Picks ({{ $totalStarred }})</button>
+        <button type="button" class="filter-pill active" data-wiki-tag="all">All Tags</button>
+        <button type="button" class="filter-pill" data-wiki-tag="free">Free</button>
+        <button type="button" class="filter-pill" data-wiki-tag="kql">KQL</button>
+        <button type="button" class="filter-pill" data-wiki-tag="nz">NZ</button>
+        <button type="button" class="filter-pill" data-wiki-tag="oss">Open Source</button>
+        <button type="button" class="filter-pill" data-wiki-tag="api">API</button>
+        <button type="button" class="filter-pill" data-wiki-tag="self-hosted">Self-Hosted</button>
+      </div>
+    </div>
+
+    <!-- Category Quick-Jump Cards (Hidden while actively searching) -->
+    <div id="wiki-category-cards" class="wiki-cat-grid">
+      {{ range $categories }}
+      {{ $catCount := 0 }}
+      {{ $catStars := 0 }}
+      {{ range .Params.groups }}
+        {{ range .items }}
+          {{ $catCount = add $catCount 1 }}
+          {{ if .star }}{{ $catStars = add $catStars 1 }}{{ end }}
+        {{ end }}
+      {{ end }}
+      <a class="wiki-cat-card" href="{{ .RelPermalink }}">
+        <div class="wiki-cat-card-top">
+          <span class="wiki-cat-icon">{{ .Params.icon | default "◈" }}</span>
+          <div class="radar-item-ids">
+            <span class="badge badge-muted">{{ $catCount }} links</span>
+            {{ if gt $catStars 0 }}<span class="badge badge-warn">★ {{ $catStars }}</span>{{ end }}
+          </div>
+        </div>
+        <h2>{{ .Title }}</h2>
+        <p>{{ .Description }}</p>
+      </a>
+      {{ end }}
+    </div>
+
+    <!-- Unified FMHY-Style Full Index (Filterable live across all categories) -->
+    <div class="wiki-index-all">
+      {{ range $categories }}
+      {{ $cat := . }}
+      <section class="wiki-category-block" data-wiki-cat="{{ .File.ContentBaseName }}">
+        <div class="section-head">
+          <h2 class="section-title">
+            <span class="hash">{{ .Params.icon | default "#" }}</span>
+            <a href="{{ .RelPermalink }}" class="wiki-cat-heading-link">{{ .Title }}</a>
+          </h2>
+          <a class="section-more" href="{{ .RelPermalink }}">Open page →</a>
+        </div>
+
+        {{ range .Params.groups }}
+        <div class="wiki-group">
+          <h3 class="wiki-group-title">{{ .name }}</h3>
+          <ul class="wiki-list">
+            {{ range .items }}
+            {{ $tagStr := delimit (.tags | default slice) " " }}
+            {{ $search := lower (printf "%s %s %s %s %s" .name .desc $tagStr $cat.Title .url) }}
+            <li class="wiki-item{{ if .star }} is-starred{{ end }}"
+                data-starred="{{ if .star }}true{{ else }}false{{ end }}"
+                data-tags="{{ lower $tagStr }}"
+                data-search="{{ $search }}">
+              <div class="wiki-item-main">
+                {{ if .star }}<span class="wiki-star" title="Top recommendation">★</span>{{ else }}<span class="wiki-bullet">›</span>{{ end }}
+                <a class="wiki-link" href="{{ .url }}" target="_blank" rel="noopener">{{ .name }}</a>
+                <span class="wiki-sep">—</span>
+                <span class="wiki-desc">{{ .desc }}</span>
+              </div>
+              {{ with .tags }}
+              <div class="wiki-item-tags">
+                {{ range . }}
+                  <span class="wiki-tag {{ if eq . "free" }}wiki-tag-free{{ else if eq . "oss" }}wiki-tag-oss{{ else if eq . "api" }}wiki-tag-api{{ else if eq . "self-hosted" }}wiki-tag-self{{ end }}">{{ . }}</span>
+                {{ end }}
+              </div>
+              {{ end }}
+            </li>
+            {{ end }}
+          </ul>
+        </div>
+        {{ end }}
+      </section>
+      {{ end }}
+    </div>
+
+    <div id="wiki-empty" class="empty-terminal" style="display:none; margin-top:1rem;">
+      <div class="cmd">$ grep -i resource ./wiki/</div>
+      <div>No wiki resources matched your search or filter.</div>
+    </div>
+  </div>
+</div>
+{{ end }}

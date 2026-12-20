@@ -1,0 +1,309 @@
+{{ define "main" }}
+{{ $guideSections := (site.GetPage "/guides").Sections }}
+{{ $huntingPages := where (where site.RegularPages "Section" "hunting").ByDate.Reverse "Layout" "ne" "builder" }}
+{{ $templatePages := where $huntingPages "Params.queryType" "template" }}
+{{ $standardHunts := where $huntingPages "Params.queryType" "ne" "template" }}
+{{ $guidePages := where site.RegularPages "Section" "guides" }}
+
+<!-- Breaking / High-Signal Flash Banner (hydrated dynamically from /api/radar.json) -->
+<div class="flash-banner is-hidden" id="flash-banner" role="region" aria-label="Breaking high-impact vulnerability alerts" data-items="[]">
+  <div class="flash-banner-inner">
+    <div class="flash-label">
+      <span class="flash-pulse" aria-hidden="true"></span>
+      <span id="flash-window-label">BREAKING · &lt;3H</span>
+    </div>
+    <a class="flash-content" id="flash-link" href="#" target="_blank" rel="noopener noreferrer">
+      <span class="flash-badges" id="flash-badges"></span>
+      <span class="flash-cve" id="flash-cve"></span>
+      <span class="flash-text" id="flash-text"></span>
+      <span class="flash-age" id="flash-age"></span>
+    </a>
+    <div class="flash-controls">
+      <span class="flash-counter" id="flash-counter">1 / 1</span>
+      <button type="button" class="flash-btn" id="flash-prev" aria-label="Previous alert" title="Previous">‹</button>
+      <button type="button" class="flash-btn" id="flash-pause" aria-label="Pause cycling" title="Pause / Resume">⏸</button>
+      <button type="button" class="flash-btn" id="flash-next" aria-label="Next alert" title="Next">›</button>
+      <button type="button" class="flash-btn flash-close" id="flash-close" aria-label="Dismiss banner" title="Dismiss">×</button>
+    </div>
+  </div>
+  <div class="flash-progress"><div class="flash-progress-bar" id="flash-progress-bar"></div></div>
+</div>
+
+<!-- Compact Terminal Status Bar -->
+<div class="status-bar">
+  <div class="status-cmd">
+    <span class="prompt">$</span>
+    <span>secnotes --radar=live --kev=multi --cvss=&gt;=9.0</span>
+  </div>
+  <div class="status-metrics">
+    <span><span class="status-dot status-dot-danger"></span>KEV (48h): <strong id="stat-kev-48h">—</strong> <span class="metric-dim" id="stat-kev-total"></span></span>
+    <span><span class="status-dot status-dot-warn"></span>CVSS 9.0+: <strong id="stat-cvss-count">—</strong></span>
+    <span>Templates: <strong>{{ len $templatePages }}</strong></span>
+    <span>KQL Hunts: <strong>{{ len $huntingPages }}</strong></span>
+    <span>Guides: <strong>{{ len $guideSections }}</strong> <span class="metric-dim">({{ len $guidePages }}p)</span></span>
+    <span>Synced: <strong id="stat-synced">live</strong></span>
+    <span class="tv-refresh-wrap" id="tv-refresh-wrap">
+      <button type="button" class="tv-refresh-btn" id="tv-refresh-toggle" title="Homepage auto-refreshes radar every 30 min (click to pause/resume)">
+        <span class="status-dot" id="tv-refresh-dot"></span>
+        <span id="tv-refresh-label">Auto-refresh: 30m</span>
+      </button>
+      <button type="button" class="tv-refresh-now" id="tv-refresh-now" title="Refresh radar data now" aria-label="Refresh radar data now">↻</button>
+    </span>
+    <button type="button" class="tv-showcase-trigger" id="tv-showcase-enter" data-tv-showcase-trigger title="Clean full-screen TV wallboard mode — hides controls and smoothly auto-scrolls your filtered alerts &amp; CVEs (shortcut: ?tv=1)">📺 TV Mode</button>
+  </div>
+</div>
+
+<!-- Priority Critical Infrastructure Legend Strip + 12h/24h Team Brief -->
+<div class="infra-legend-bar" aria-label="Priority infrastructure legend and team brief">
+  <div class="infra-legend-items">
+    <span class="infra-legend-title mono">PRIORITY INFRA:</span>
+    <span class="infra-legend-chip"><span class="infra-swatch infra-swatch-net"></span>Net / Edge</span>
+    <span class="infra-legend-chip"><span class="infra-swatch infra-swatch-msft"></span>Microsoft Core</span>
+    <span class="infra-legend-chip"><span class="infra-swatch infra-swatch-virt"></span>Virt / Backup</span>
+    <span class="infra-legend-chip"><span class="infra-swatch infra-swatch-cloud"></span>Cloud / K8s</span>
+    <button type="button" id="verified-hidden-pill" class="mini-tab" style="margin-left:0.35rem;" title="1-click Silence Packs, E2EE Team Sync & vendor/product/CVE exclusions">🎛 Silence Noise / Team Sync</button>
+  </div>
+  <div class="standup-brief-bar" id="standup-brief-bar" data-items="[]">
+    <span class="infra-legend-title mono">TEAM BRIEF:</span>
+    <div class="mini-tabs" role="group" aria-label="Threat brief window">
+      <button type="button" class="mini-tab" data-brief-hours="12">12h</button>
+      <button type="button" class="mini-tab active" data-brief-hours="24">24h</button>
+      <button type="button" class="mini-tab" data-brief-hours="48">48h</button>
+    </div>
+    <button type="button" id="standup-brief-copy" class="btn-solid standup-brief-btn" title="Copy concise threat summary for Microsoft Teams / Slack">📋 Copy Summary Brief</button>
+  </div>
+</div>
+
+<!-- Compact 1-Line Affected Vendors Strip -->
+<div class="vendor-radar-strip is-hidden" id="vendor-radar-strip" aria-label="Filter dashboard by affected vendor">
+  <span class="infra-legend-title mono">AFFECTED VENDORS:</span>
+  <div class="vendor-radar-chips" id="vendor-radar-chips"></div>
+</div>
+
+<!-- Minimal TV Showcase HUD Bar (shown ONLY in TV Showcase Mode) -->
+<div class="tv-hud-bar is-hidden" id="tv-hud-bar" role="region" aria-label="TV Showcase controls">
+  <div class="tv-hud-row">
+    <div class="tv-hud-left">
+      <span class="tv-live-dot" aria-hidden="true"></span>
+      <span class="tv-hud-brand mono">secnotes <span class="metric-dim">// LIVE THREAT RADAR</span></span>
+      <span class="badge badge-muted" id="tv-hud-filter-status">All active feeds</span>
+      <span class="badge badge-cyan" id="tv-hud-refresh-status">Live 30m sync</span>
+    </div>
+    <div class="tv-hud-right">
+      <span class="tv-hud-clock mono" id="tv-hud-clock">--:--:--</span>
+      <div class="tv-hud-actions">
+        <button type="button" class="mini-tab" id="tv-scroll-toggle" title="Pause or resume endless scroll">⏸ Pause</button>
+        <button type="button" class="mini-tab" id="tv-speed-toggle" title="Change scroll speed">🐢 Slow</button>
+        <button type="button" class="mini-tab" id="tv-fullscreen-btn" title="Toggle browser fullscreen">⛶ Fullscreen</button>
+        <button type="button" class="mini-tab active" id="tv-showcase-exit" title="Exit TV Showcase Mode (Esc)">✕ Exit TV</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 1. High-Impact Vulnerability Radar (hydrated dynamically from /api/radar.json) -->
+<section class="radar-grid" aria-label="High-Impact Vulnerability Radar">
+  <!-- Left: Fresh KEVs & Vendor/CERT Advisories -->
+  <div class="radar-col">
+    <div class="section-head">
+      <h1 class="section-title">
+        <span class="hash">#</span> Exploited (KEV) &amp; Advisories
+        <span class="badge badge-danger" id="kev-head-badge">LIVE RADAR</span>
+        <span class="badge badge-muted tv-page-badge is-hidden" id="tv-kev-page-badge">0 items</span>
+      </h1>
+      <div class="section-controls">
+        <div class="mini-tabs" role="group" aria-label="KEV and advisory filter">
+          <button type="button" class="mini-tab active" data-kev-mode="recent">All</button>
+          <button type="button" class="mini-tab is-hidden" data-kev-mode="fresh">48h</button>
+          <button type="button" class="mini-tab" data-kev-mode="kev-only" title="Actively exploited vulnerabilities only">🔥 KEV</button>
+          <button type="button" class="mini-tab is-hidden" data-kev-mode="vendor-psirt" title="Direct security advisories from Vendor PSIRTs">📡 Vendors</button>
+          <button type="button" class="mini-tab is-hidden" data-kev-mode="cert-only" title="National CERTs & Zero-Day authorities">🏛 CERTs</button>
+          <button type="button" class="mini-tab" data-kev-mode="infra" title="Show only highlighted priority infrastructure">★ Infra</button>
+          <button type="button" class="mini-tab" data-kev-mode="cloud" title="Show Cloud, Kubernetes, SaaS & DevOps products">☁ Cloud</button>
+        </div>
+        <a class="section-more" href="{{ "/kev/" | relURL }}">All →</a>
+      </div>
+    </div>
+
+    <div class="radar-panel" id="home-kev-panel">
+      <div class="empty-terminal" style="border:none;">
+        <div class="cmd">$ GET /api/radar.json</div>
+        <div>Loading live KEV &amp; Vendor/CERT advisories from edge KV…</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right: Latest Critical CVEs (CVSS 9.0–10.0, default filter 9.8+) -->
+  <div class="radar-col">
+    <div class="section-head">
+      <h2 class="section-title">
+        <span class="hash">#</span> Critical CVEs
+        <span class="badge badge-warn">CVSS 9.0–10.0</span>
+        <span class="badge badge-muted tv-page-badge is-hidden" id="tv-cvss-page-badge">0 items</span>
+      </h2>
+      <div class="section-controls">
+        <div class="mini-tabs" role="group" aria-label="CVSS filter">
+          <button type="button" class="mini-tab active" data-cvss-filter="9.8" title="Default high-signal view: CVSS 9.8–10.0">9.8+</button>
+          <button type="button" class="mini-tab" data-cvss-filter="9.5" title="CVSS 9.5–10.0">9.5+</button>
+          <button type="button" class="mini-tab" data-cvss-filter="all" title="Show all Critical CVEs & Advisories (CVSS 9.0–10.0)">9.0+</button>
+          <button type="button" class="mini-tab" data-cvss-filter="kev">In KEV</button>
+          <button type="button" class="mini-tab" data-cvss-filter="infra" title="Show only highlighted priority infrastructure (9.0+)">★ Infra</button>
+          <button type="button" class="mini-tab" data-cvss-filter="cloud" title="Show Cloud, Kubernetes, SaaS & DevOps products (9.0+)">☁ Cloud</button>
+          <button type="button" class="mini-tab" data-cvss-nobrowsers="toggle" title="Hide auto-patching browsers">No Browsers</button>
+        </div>
+        <a class="section-more" href="{{ "/cve/" | relURL }}" title="Look up any CVE live">Lookup CVE →</a>
+      </div>
+    </div>
+
+    <div class="radar-panel" id="home-cvss-panel">
+      <div class="empty-terminal" style="border:none;">
+        <div class="cmd">$ GET /api/radar.json</div>
+        <div>Loading critical CVEs (CVSS 9.0+) from edge KV…</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 2. Threat Intel Wire: Latest Hacks & Breaches + Security News Wire -->
+<section class="wire-grid" aria-label="Latest Hacks and Security News">
+  <div class="wire-col">
+    <div class="section-head">
+      <h2 class="section-title">
+        <span class="hash">#</span> Latest Hacks &amp; Breaches
+        <span class="badge badge-danger">INCIDENTS</span>
+      </h2>
+      <div class="section-controls">
+        <div class="mini-tabs" role="group" aria-label="Breach feed view">
+          <button type="button" class="mini-tab active" data-breach-tab="stories">Breach News</button>
+          <button type="button" class="mini-tab" data-breach-tab="victims">Ransomware Leaks</button>
+        </div>
+        <button type="button" id="refresh-feeds-btn" class="mini-tab" title="Refresh live radar from server">↻ Live</button>
+      </div>
+    </div>
+
+    <div class="news-wire" id="breaches-stories-list" data-hydrated="empty">
+      <div class="empty-terminal" style="border:none;" id="breaches-loading">
+        <div class="cmd">$ GET /api/radar.json</div>
+        <div>Syncing latest breach &amp; hack reports…</div>
+      </div>
+    </div>
+
+    <div class="news-wire is-hidden" id="breaches-victims-list" data-hydrated="empty">
+      <div class="empty-terminal" style="border:none;" id="victims-loading">
+        <div class="cmd">$ GET /api/radar.json</div>
+        <div>Syncing ransomware leak-site tracker…</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="wire-col">
+    <div class="section-head">
+      <h2 class="section-title">
+        <span class="hash">#</span> Security News Wire
+        <span class="badge badge-cyan" id="news-status-badge">30M SYNC</span>
+      </h2>
+      <div class="section-controls">
+        <div class="mini-tabs" role="group" aria-label="Filter news source">
+          <button type="button" class="mini-tab active" data-news-source="all">All</button>
+          <button type="button" class="mini-tab" data-news-source="The Hacker News">THN</button>
+          <button type="button" class="mini-tab" data-news-source="BleepingComputer">Bleeping</button>
+          <button type="button" class="mini-tab" data-news-source="The Record">The Record</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="news-wire" id="secnews-list" data-hydrated="empty">
+      <div class="empty-terminal" style="border:none;" id="news-loading">
+        <div class="cmd">$ GET /api/radar.json</div>
+        <div>Syncing latest cybersecurity headlines…</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 3. Static Featured Hunting Templates, KQL Queries & Guides -->
+<div class="home-content-grid">
+  <section aria-label="Hunting Templates and KQL Queries">
+    <div class="section-head">
+      <h2 class="section-title">
+        <span class="hash">#</span> Hunting Templates &amp; KQL Queries
+        <span class="badge badge-cyan">{{ len $templatePages }} TEMPLATES</span>
+      </h2>
+      <div class="section-controls">
+        <a class="badge badge-accent hunt-jump-pill" href="{{ "/hunting/builder/" | relURL }}">⚡ KQL Builder →</a>
+        <a class="section-more" href="{{ "/hunting/templates/" | relURL }}">Templates →</a>
+        <a class="section-more" href="{{ "/hunting/" | relURL }}">All KQL →</a>
+      </div>
+    </div>
+
+    <div class="feed-list">
+      {{ range first 3 $templatePages }}
+      <a class="feed-card feed-card-template" href="{{ .RelPermalink }}">
+        <div class="feed-card-meta">
+          <span class="badge badge-accent">PRIORITY TEMPLATE</span>
+          {{ with .Params.severity }}
+            <span class="badge {{ if eq . "critical" }}badge-danger{{ else if eq . "high" }}badge-warn{{ else }}badge-muted{{ end }}">{{ upper . }}</span>
+          {{ end }}
+          {{ range first 2 .Params.platform }}<span class="badge badge-muted">{{ . }}</span>{{ end }}
+          <span>{{ .Date.Format "2006-01-02" }}</span>
+        </div>
+        <h3 class="feed-card-title">{{ .Title }}</h3>
+        <p class="feed-card-summary">{{ .Params.summary | default (.Summary | plainify | truncate 160) }}</p>
+      </a>
+      {{ end }}
+
+      {{ range first 2 $standardHunts }}
+      <a class="feed-card" href="{{ .RelPermalink }}">
+        <div class="feed-card-meta">
+          <span class="badge badge-cyan">KQL</span>
+          {{ with .Params.severity }}
+            <span class="badge {{ if eq . "critical" }}badge-danger{{ else if eq . "high" }}badge-warn{{ else }}badge-muted{{ end }}">{{ upper . }}</span>
+          {{ end }}
+          {{ range first 2 .Params.platform }}<span class="badge badge-muted">{{ . }}</span>{{ end }}
+          <span>{{ .Date.Format "2006-01-02" }}</span>
+        </div>
+        <h3 class="feed-card-title">{{ .Title }}</h3>
+        <p class="feed-card-summary">{{ .Params.summary | default (.Summary | plainify | truncate 160) }}</p>
+      </a>
+      {{ end }}
+    </div>
+  </section>
+
+  <section aria-label="Technical Guides and Useful Resources">
+    <div class="section-head">
+      <h2 class="section-title"><span class="hash">#</span> Guides &amp; Useful Resources</h2>
+      <div class="section-controls">
+        <a class="section-more" href="{{ "/wiki/" | relURL }}">Resources →</a>
+        <a class="section-more" href="{{ "/guides/" | relURL }}">Guides →</a>
+      </div>
+    </div>
+
+    <div class="feed-list">
+      {{ $wikiCats := where site.RegularPages "Section" "wiki" }}
+      {{ if gt (len $wikiCats) 0 }}
+      <a class="feed-card feed-card-wiki" href="{{ "/wiki/" | relURL }}">
+        <div class="feed-card-meta">
+          <span class="badge badge-warn">★ USEFUL RESOURCES</span>
+          <span class="badge badge-cyan">{{ len $wikiCats }} categories</span>
+          <span>Curated security directory</span>
+        </div>
+        <h3 class="feed-card-title">Useful Cybersecurity Resources</h3>
+        <p class="feed-card-summary">Searchable, starred directory of free &amp; open-source threat intel feeds, KQL repos, malware sandboxes, email/DNS tools, DFIR utilities, blue team labs, and homelab defense.</p>
+      </a>
+      {{ end }}
+
+      {{ range $guideSections }}
+      <a class="feed-card" href="{{ .RelPermalink }}">
+        <div class="feed-card-meta">
+          <span class="badge badge-accent">GUIDE</span>
+          <span class="badge badge-muted">{{ len .RegularPages }} chapters</span>
+          {{ range first 3 .Params.tags }}<span>#{{ . }}</span>{{ end }}
+        </div>
+        <h3 class="feed-card-title">{{ .Title }}</h3>
+        <p class="feed-card-summary">{{ .Params.summary | default .Summary | plainify | truncate 160 }}</p>
+      </a>
+      {{ end }}
+    </div>
+  </section>
+</div>
+{{ end }}

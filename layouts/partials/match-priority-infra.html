@@ -1,0 +1,28 @@
+{{- $text := lower . -}}
+{{- $tier := "" -}}
+{{- $label := "" -}}
+{{- $matched := false -}}
+
+{{- /* Exclude routine auto-patching browser noise (Microsoft Edge, Chrome, Firefox, etc.) */ -}}
+{{- $isEdgeBrowser := gt (len (findRE `(microsoft edge|edge \(chromium|edge browser|chromium-based edge)` $text)) 0 -}}
+
+{{- /* 1. Virtualization & Backup Core (checked before generic Microsoft so Hyper-V highlights here) */ -}}
+{{- if findRE `(vmware|broadcom.*(esxi|vcenter|vsphere|nsx|cloud foundation|aria|horizon|workstation)|esxi\b|vcenter|vsphere|hyper-v|hyperv|veeam)` $text -}}
+  {{- $tier = "virt" -}}
+  {{- $label = "VIRT / BACKUP" -}}
+  {{- $matched = true -}}
+
+{{- /* 2. Enterprise Networking / Edge & SASE */ -}}
+{{- else if findRE `(\bcisco\b|asa\b.*cisco|cisco.*(asa|ftd|ios xe|ios xr|anyconnect|secure client|secure firewall|meraki|ise|nx-os|catalyst)|palo alto|pan-os|globalprotect|ubiquiti|\bunifi\b|edgeos|edgerouter|fortinet|fortios|fortigate|fortiweb|fortimanager|fortianalyzer|fortiproxy|forticlient|fortimail|fortisiem|zscaler|netskope|ivanti|pulse secure|connect secure|citrix|netscaler|\bf5\b.*big-i[pq]|big-ip|big-iq|juniper|junos|sonicwall|sonicos)` $text -}}
+  {{- $tier = "net" -}}
+  {{- $label = "NET / EDGE" -}}
+  {{- $matched = true -}}
+
+{{- /* 3. Microsoft Core (excluding auto-patching Edge browser) */ -}}
+{{- else if and (not $isEdgeBrowser) (findRE `(\bmicrosoft\b|windows server|windows \d+|windows vista|windows kernel|win32k|exchange server|sharepoint|internet information services|\biis\b|active directory|\badfs\b|entra id|azure\b|microsoft 365|office 365|sql server|\bsccm\b|configmgr|intune|winrm|kerberos.*microsoft)` $text) -}}
+  {{- $tier = "msft" -}}
+  {{- $label = "MICROSOFT" -}}
+  {{- $matched = true -}}
+{{- end -}}
+
+{{- return (dict "tier" $tier "label" $label "matched" $matched) -}}

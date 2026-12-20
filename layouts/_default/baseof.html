@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https://cloudflare-dns.com https://rdap.org https://api.first.org https://api.github.com https://raw.githubusercontent.com https://cveawg.mitre.org; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <title>{{ if .IsHome }}{{ .Site.Title }} — Security Guides, KQL Hunting & KEV Feed{{ else }}{{ .Title }} · {{ .Site.Title }}{{ end }}</title>
+  <meta name="description" content="{{ with .Description }}{{ . }}{{ else }}{{ with .Summary }}{{ . | plainify | truncate 160 }}{{ else }}{{ .Site.Params.tagline }}{{ end }}{{ end }}">
+  <meta name="theme-color" content="#0d1117">
+  <link rel="icon" type="image/svg+xml" href="{{ "/favicon.svg" | relURL }}">
+  <link rel="alternate" type="application/rss+xml" title="{{ .Site.Title }} RSS" href="{{ "/index.xml" | relURL }}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  {{ $themeJs := resources.Get "js/theme-init.js" | minify | fingerprint }}
+  <script src="{{ $themeJs.RelPermalink }}" integrity="{{ $themeJs.Data.Integrity }}"></script>
+  {{ $domJs := resources.Get "js/dom-safe.js" | minify | fingerprint }}
+  <script defer src="{{ $domJs.RelPermalink }}" integrity="{{ $domJs.Data.Integrity }}"></script>
+  {{ $css := resources.Get "css/main.css" | minify | fingerprint }}
+  <link rel="stylesheet" href="{{ $css.RelPermalink }}" integrity="{{ $css.Data.Integrity }}">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="{{ "/" | relURL }}">
+        <span class="brand-prompt">~/</span>{{ .Site.Title }}<span class="brand-cursor" aria-hidden="true"></span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        {{ $current := . }}
+        {{ range .Site.Menus.main }}
+          {{ $isActive := or ($current.IsMenuCurrent "main" .) ($current.HasMenuCurrent "main" .) (and (eq .URL "/") $current.IsHome) (and (ne .URL "/") (hasPrefix $current.RelPermalink .URL)) }}
+          <a class="nav-link{{ if $isActive }} active{{ end }}" href="{{ .URL | relURL }}">{{ .Name }}</a>
+        {{ end }}
+      </nav>
+
+      <div class="header-actions">
+        {{ if .IsHome }}
+        <button type="button" class="tv-showcase-trigger" data-tv-showcase-trigger title="Clean full-screen TV wallboard mode — hides controls &amp; auto-scrolls your filtered alerts">
+          <span>📺 TV Mode</span>
+        </button>
+        {{ else }}
+        <a class="tv-showcase-trigger" href="{{ "/?tv=1" | relURL }}" title="Open homepage in full-screen TV Showcase Mode">
+          <span>📺 TV</span>
+        </a>
+        {{ end }}
+        <a class="builder-nav-cta{{ if eq .RelPermalink "/hunting/builder/" }} active{{ end }}" href="{{ "/hunting/builder/" | relURL }}" title="1-Click CVE to IOC KQL Generator">
+          <span>⚡ CVE → KQL</span>
+        </a>
+        <button id="search-open" class="search-trigger" type="button" title="Command Palette (Ctrl+K / Cmd+K or /)">
+          <span>Command</span>
+          <kbd>⌘K</kbd>
+        </button>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle color theme"></button>
+        <button id="rss-open" class="icon-btn hide-mobile" type="button" title="Subscribe to your curated Threat Radar RSS feed (Teams, Slack, Feedly)" aria-label="Curated RSS Feed">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg>
+        </button>
+        <button id="nav-toggle" class="icon-btn mobile-menu-btn" type="button" aria-label="Toggle navigation menu" aria-expanded="false" aria-controls="mobile-nav">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Mobile Navigation Drawer -->
+    <nav id="mobile-nav" class="mobile-nav" aria-label="Mobile navigation">
+      <div class="container mobile-nav-inner">
+        {{ $current := . }}
+        {{ range .Site.Menus.main }}
+          {{ $isActive := or ($current.IsMenuCurrent "main" .) ($current.HasMenuCurrent "main" .) (and (eq .URL "/") $current.IsHome) (and (ne .URL "/") (hasPrefix $current.RelPermalink .URL)) }}
+          <a class="mobile-nav-link{{ if $isActive }} active{{ end }}" href="{{ .URL | relURL }}">{{ .Name }}</a>
+        {{ end }}
+        <a class="mobile-nav-link" href="{{ "/hunting/builder/" | relURL }}">⚡ CVE → IOC KQL Builder</a>
+        <a class="mobile-nav-link" href="{{ "/kev/" | relURL }}">CISA KEV &amp; NCSC NZ</a>
+        <a class="mobile-nav-link" href="{{ "/hunting/templates/" | relURL }}">Hunting &amp; User Templates</a>
+      </div>
+    </nav>
+  </header>
+
+  <main>
+    {{ $isWide := or (eq .Section "wiki") (eq .Section "tools") (eq .Section "docs") (and .IsPage (or (eq .Section "guides") (eq .Section "hunting"))) }}
+    <div class="container{{ if $isWide }} container-wide{{ end }}">
+      {{ block "main" . }}{{ end }}
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>~/{{ .Site.Title }} · Static Hugo build · Privacy-first SOC workbench</span>
+      <div class="footer-links">
+        <a href="{{ "/tools/" | relURL }}">Tools</a>
+        <a href="{{ "/kev/" | relURL }}">CISA KEV</a>
+        <a href="{{ "/wiki/" | relURL }}">Resources</a>
+        <a href="{{ "/hunting/templates/" | relURL }}">Templates</a>
+        <a href="{{ "/docs/" | relURL }}">Docs</a>
+        <a href="{{ "/tags/" | relURL }}">Tags</a>
+        <a href="{{ "/index.xml" | relURL }}">RSS</a>
+        <button type="button" id="welcome-reopen" class="footer-link-btn">About</button>
+        <a href="{{ .Site.Params.repoURL }}" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Command Palette Search Modal -->
+  <div id="search-modal" class="search-modal" role="dialog" aria-modal="true" aria-label="Command palette">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <span class="prompt">&gt;</span>
+        <input id="search-modal-input" type="search" placeholder="Search tools, guides, KQL, or type a CVE / IP / domain..." autocomplete="off">
+        <kbd>ESC</kbd>
+      </div>
+      <div id="search-modal-results" class="search-results"></div>
+      <div class="search-footer">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate</span>
+        <span><kbd>↵</kbd> open</span>
+        <span>Tip: paste a <code>CVE-...</code>, IP, or domain for instant SOC actions</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Dual-Option CVE Hunt Picker Modal -->
+  <div id="hunt-picker-modal" class="search-modal" role="dialog" aria-modal="true" aria-label="Choose KQL hunt mode">
+    <div class="search-dialog hunt-picker-dialog">
+      <div class="hunt-picker-head">
+        <div>
+          <span class="badge badge-accent">⚡ CHOOSE HUNT MODE</span>
+          <h3 id="hp-title" class="hunt-picker-title">CVE Hunt</h3>
+          <p id="hp-subtitle" class="hunt-picker-sub"></p>
+        </div>
+        <button type="button" id="hp-close" class="icon-btn" aria-label="Close">×</button>
+      </div>
+      <div class="hunt-picker-grid">
+        <div class="hunt-option-card">
+          <div class="hunt-option-top">
+            <span class="badge badge-cyan">1 · EXPOSURE &amp; INVENTORY</span>
+            <span id="hp-tpl-badge" class="badge badge-muted">Template</span>
+          </div>
+          <h4>Software Installed &amp; Running KQL <span class="badge badge-accent">+ CVE Confirmed</span></h4>
+          <p>Searches installed/running software from your matched collection template and automatically joins Defender TVM to add a <code>CveConfirmed</code> column for this CVE.</p>
+          <div class="hunt-option-actions">
+            <button type="button" id="hp-copy-software" class="btn-solid">⎘ Copy Software KQL</button>
+            <a id="hp-open-software" class="btn-outline" href="#">Open Template ↗</a>
+          </div>
+        </div>
+        <div class="hunt-option-card">
+          <div class="hunt-option-top">
+            <span class="badge badge-danger">2 · POST-EXPLOITATION IOCs</span>
+            <span class="badge badge-muted">Live OTX · ThreatFox · Nuclei</span>
+          </div>
+          <h4>Post-Exploitation IOC Hunt KQL</h4>
+          <p>Hunts known malicious IPs, domains, hashes, exploit URI paths &amp; Defender alerts tied to this CVE.</p>
+          <div class="hunt-option-actions">
+            <a id="hp-open-ioc" class="btn-solid" href="#">⚡ Open Live IOC Builder</a>
+            <button type="button" id="hp-copy-ioc" class="btn-outline">⎘ Quick Copy IOC KQL</button>
+          </div>
+        </div>
+      </div>
+      <div id="hp-status" class="hunt-picker-status"></div>
+    </div>
+  </div>
+
+  <!-- First-Visit Welcome Modal -->
+  <div id="welcome-modal" class="search-modal" role="dialog" aria-modal="true" aria-label="Welcome to secnotes">
+    <div class="search-dialog welcome-dialog">
+      <div class="hunt-picker-head">
+        <div>
+          <span class="badge badge-accent">🔒 OPEN-SOURCE · PRIVACY-FRIENDLY SOC WORKBENCH</span>
+          <h2 class="hunt-picker-title" style="margin-top:0.45rem;">Welcome to ~/secnotes</h2>
+          <p class="hunt-picker-sub">A fast, static threat-intelligence radar, KQL hunting workbench, and analyst toolkit built for security teams.</p>
+        </div>
+        <button type="button" id="welcome-close" class="icon-btn" aria-label="Close welcome">×</button>
+      </div>
+      <div class="welcome-grid">
+        <div class="welcome-item">
+          <strong>⌘K Command Palette</strong>
+          <p>Press <kbd>⌘K</kbd> / <kbd>Ctrl+K</kbd> or <kbd>/</kbd> anywhere to search docs, templates, or paste any <code>CVE</code>, IP, domain, or file hash for instant triage.</p>
+        </div>
+        <div class="welcome-item">
+          <strong>⚡ Live CVE → KQL, Versions &amp; IOCs</strong>
+          <p>Click any CVE (or look up brand-new ones) to pull CVE.org/NVD affected versions, EPSS, OTX/ThreatFox IOCs, and tailored Defender XDR / Sentinel KQL.</p>
+        </div>
+        <div class="welcome-item">
+          <strong>✓ Hide Verified / Non-Applicable CVEs</strong>
+          <p>Inside any CVE overview, mark non-applicable advisories as verified to hide them from your live dashboard while keeping them searchable via <kbd>⌘K</kbd>.</p>
+        </div>
+        <div class="welcome-item">
+          <strong>🔒 Privacy-First by Design</strong>
+          <p><strong>We collect no analytics, accounts, or personal info.</strong> Offline tools (email analyzer, SecChef, regex, IOC extractor, file hashing) run 100% on your device; live lookups disclose exactly what query leaves your browser. Local preferences live only in browser cache.</p>
+        </div>
+      </div>
+      <div class="welcome-footer">
+        <a href="{{ "/docs/" | relURL }}" class="btn-outline" id="welcome-docs-link">📖 Read Quick Handbook</a>
+        <button type="button" id="welcome-start" class="btn-solid">Got it — Open Dashboard →</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Feed Hygiene Studio: 1-Click Silence Packs + Vendor / Product / CVE Exclusions Modal -->
+  <div id="verified-modal" class="search-modal" role="dialog" aria-modal="true" aria-label="Feed silence packs and exclusions">
+    <div class="search-dialog silence-studio-dialog">
+      <div class="hunt-picker-head" style="padding:0.95rem 1.15rem 0.7rem; margin-bottom:0; border-bottom:1px solid var(--border); flex-shrink:0;">
+        <div>
+          <div style="display:flex; gap:0.45rem; align-items:center; flex-wrap:wrap;">
+            <span class="badge badge-accent">🎛 FEED HYGIENE · SILENCE PACKS &amp; EXCLUSIONS</span>
+            <span class="badge badge-muted" id="silence-impact-badge">0 items hidden</span>
+          </div>
+          <h3 class="hunt-picker-title">Clean Up Your Live Threat Radar</h3>
+          <p class="hunt-picker-sub">Start with a 1-click SOC preset, toggle noise-reduction packs, or silence vendors you don't run. Everything stays 100% searchable via <kbd>⌘K</kbd> and exports cleanly to share with your team.</p>
+        </div>
+        <button type="button" id="verified-close" class="icon-btn" aria-label="Close">×</button>
+      </div>
+
+      <div class="silence-studio-scroll">
+        <!-- 1. One-Click Noise Silence Packs + SOC Starter Presets -->
+        <div class="silence-section">
+          <div class="silence-sec-head" style="flex-wrap:wrap; gap:0.45rem;">
+            <span class="mono verified-group-head" style="margin:0;">⚡ 1-Click Noise Silence Packs</span>
+            <div style="display:flex; gap:0.35rem; flex-wrap:wrap;">
+              <button type="button" class="mini-tab" data-silence-preset="corp-soc" title="Hides SOHO/IoT, CMS/WordPress, Niche PHP, Browsers, OT/ICS, NAS/Printers & Dev Packages — keeps Enterprise Infra, Microsoft, Cloud & Security vendors">🏢 Corporate SOC Preset</button>
+              <button type="button" class="mini-tab" data-silence-preset="cloud-devsecops" title="Hides SOHO/IoT, Niche PHP, Browsers, OT/ICS & NAS/Printers — keeps Cloud, Linux & Dev Packages (PyPI/npm/Rust)">☁ Cloud / DevSecOps Preset</button>
+            </div>
+          </div>
+          <div id="silence-packs-grid" class="silence-packs-grid"></div>
+        </div>
+
+        <!-- 2. Categorized Vendor Quick-Blocklist -->
+        <div class="silence-section">
+          <div class="silence-sec-head">
+            <span class="mono verified-group-head" style="margin:0;">🏢 Silence Specific Vendors / Products (Not in your stack)</span>
+          </div>
+          <div class="mini-tabs" id="silence-cat-tabs" role="group" aria-label="Vendor categories" style="margin-bottom:0.55rem;">
+            <button type="button" class="mini-tab active" data-silence-cat="live">📊 Seen Today</button>
+            <button type="button" class="mini-tab" data-silence-cat="net">Net &amp; Edge</button>
+            <button type="button" class="mini-tab" data-silence-cat="infra">Servers &amp; Virt</button>
+            <button type="button" class="mini-tab" data-silence-cat="apps">Enterprise Apps</button>
+            <button type="button" class="mini-tab" data-silence-cat="cloud">Cloud &amp; DB</button>
+            <button type="button" class="mini-tab" data-silence-cat="ot">OT / NAS / Linux</button>
+          </div>
+          <div id="silence-cat-chips" class="cve-quick-chips" style="margin-bottom:0.65rem;"></div>
+
+          <div style="display:flex; gap:0.45rem; flex-wrap:wrap; align-items:center;">
+            <select id="verified-add-kind" class="tool-select" style="width:auto; padding:0.32rem 0.55rem; font-size:0.78rem;">
+              <option value="vendor">Hide Vendor</option>
+              <option value="product">Hide Product</option>
+            </select>
+            <input type="text" id="verified-add-input" class="tool-input mono" style="flex:1; min-width:170px; padding:0.32rem 0.6rem; font-size:0.78rem;" placeholder="Type any custom vendor or product (e.g. Cisco, Oracle, WordPress)..." autocomplete="off">
+            <button type="button" id="verified-add-btn" class="btn-solid" style="padding:0.32rem 0.72rem; font-size:0.76rem;">+ Silence</button>
+          </div>
+        </div>
+
+        <!-- 3. Active Exclusions List -->
+        <div class="silence-section">
+          <div id="verified-list" class="verified-list-inner"></div>
+        </div>
+
+        <!-- 4. Zero-Knowledge E2EE Team Sync (No Login, No PII) -->
+        <div class="silence-section" style="border-top:1px solid var(--border); padding-top:0.8rem;" id="vault-sync-panel">
+          <div class="silence-sec-head" style="flex-wrap:wrap; gap:0.45rem;">
+            <span class="mono verified-group-head" style="margin:0;">🔐 Zero-Knowledge E2EE Team Sync</span>
+            <span class="badge badge-muted" id="vault-status-badge">Local Only</span>
+          </div>
+          <p class="metric-dim" style="font-size:0.75rem; margin:0 0 0.55rem 0;">Browser-native <code>Web Crypto</code> (HKDF-SHA256 + AES-256-GCM + LWW merge). The server never sees your rules or encryption key. Share a <strong>Team Key</strong> for read/write or a <strong>Read-Only TV Key</strong> for wallboards.</p>
+          <div style="display:flex; gap:0.45rem; flex-wrap:wrap; margin-bottom:0.5rem;">
+            <button type="button" id="vault-create-btn" class="btn-solid" style="padding:0.3rem 0.68rem; font-size:0.75rem;">+ Create Team Vault</button>
+            <button type="button" id="vault-sync-now-btn" class="btn-outline is-hidden" style="padding:0.3rem 0.65rem; font-size:0.75rem;">↻ Sync Now</button>
+            <button type="button" id="vault-copy-rw-btn" class="btn-outline is-hidden" style="padding:0.3rem 0.65rem; font-size:0.75rem;">🔑 Copy Team Key</button>
+            <button type="button" id="vault-copy-ro-btn" class="btn-outline is-hidden" style="padding:0.3rem 0.65rem; font-size:0.75rem;">📺 Copy TV Link</button>
+            <button type="button" id="vault-rotate-btn" class="btn-outline is-hidden" style="padding:0.3rem 0.65rem; font-size:0.75rem;" title="Generate a new Team Key & delete old vault (offboard analyst)">🔄 Rotate Key</button>
+            <button type="button" id="vault-disconnect-btn" class="btn-outline is-hidden" style="padding:0.3rem 0.65rem; font-size:0.75rem;">Disconnect</button>
+          </div>
+          <div style="display:flex; gap:0.45rem; flex-wrap:wrap; align-items:center;">
+            <input type="password" id="vault-key-input" class="tool-input mono" style="flex:1; min-width:190px; padding:0.3rem 0.55rem; font-size:0.75rem;" placeholder="Paste sn2-rw-... or sn2-ro-... key to join" autocomplete="off">
+            <button type="button" id="vault-join-btn" class="btn-outline" style="padding:0.3rem 0.68rem; font-size:0.75rem;">Join</button>
+          </div>
+          <div class="mono metric-dim" id="vault-sync-msg" style="font-size:0.72rem; margin-top:0.35rem;">90-day inactivity TTL · Max 32 KB encrypted blob · Zero PII.</div>
+        </div>
+
+        <!-- 5. Team Config Sharing: Shareable Link + Copy/Paste/Download/Upload JSON -->
+        <div class="silence-section" style="border-top:1px solid var(--border); padding-top:0.8rem;">
+          <div class="silence-sec-head" style="flex-wrap:wrap; gap:0.45rem;">
+            <span class="mono verified-group-head" style="margin:0;">🔗 Share / Export / Import Team Config</span>
+            <span class="metric-dim mono" id="silence-io-status" style="font-size:0.72rem;">Share via 1-click link or JSON</span>
+          </div>
+          <div style="display:flex; gap:0.45rem; flex-wrap:wrap; margin-bottom:0.55rem;">
+            <button type="button" id="verified-share-link" class="btn-solid" style="padding:0.32rem 0.7rem; font-size:0.76rem;" title="Copy a URL that automatically applies your exact silence config on another browser">🔗 Copy Share Link</button>
+            <button type="button" id="verified-share-tv-link" class="btn-outline" style="padding:0.32rem 0.7rem; font-size:0.76rem;" title="Copy a TV Showcase URL (?tv=1) preloaded with your silence config">📺 Copy TV Link</button>
+            <button type="button" id="verified-open-rss" class="btn-outline" style="padding:0.32rem 0.7rem; font-size:0.76rem;" title="Generate a personalized RSS feed URL for Teams, Slack or Feedly using these exact silence rules">📡 Curated RSS</button>
+            <button type="button" id="verified-copy-json" class="btn-outline" style="padding:0.32rem 0.65rem; font-size:0.76rem;" title="Copy raw JSON config to clipboard for Teams / Slack">📋 Copy JSON</button>
+            <button type="button" id="verified-export" class="btn-outline" style="padding:0.32rem 0.65rem; font-size:0.76rem;" title="Download secnotes-team-noise-profile.json">↓ Download .json</button>
+            <button type="button" id="verified-import-toggle" class="btn-outline" style="padding:0.32rem 0.65rem; font-size:0.76rem;" title="Paste JSON config or upload a .json file">📥 Import / Paste</button>
+          </div>
+          <div id="verified-import-drawer" class="is-hidden" style="background:var(--bg-subtle, rgba(255,255,255,0.03)); border:1px solid var(--border); border-radius:8px; padding:0.65rem;">
+            <div style="display:flex; gap:0.5rem; align-items:center; justify-content:space-between; flex-wrap:wrap; margin-bottom:0.5rem;">
+              <span class="mono metric-dim" style="font-size:0.72rem;">IMPORT MODE (FOR PASTE &amp; FILE UPLOAD):</span>
+              <div class="mini-tabs" role="group" aria-label="Import merge or override mode">
+                <button type="button" class="mini-tab active" data-import-mode="merge" title="Keep your existing silenced rules and only add missing ones from the imported config">+ Add Missing (Merge)</button>
+                <button type="button" class="mini-tab" data-import-mode="replace" title="Wipe your current silence config and replace it with the imported config">↻ Override Existing</button>
+              </div>
+            </div>
+            <textarea id="verified-paste-json" class="tool-input mono" rows="4" style="width:100%; font-size:0.74rem; margin-bottom:0.5rem; resize:vertical;" placeholder='Paste exported JSON config or a ?silence=... share link here, or upload a .json file below...'></textarea>
+            <div style="display:flex; gap:0.45rem; flex-wrap:wrap; align-items:center; justify-content:space-between;">
+              <button type="button" id="verified-paste-apply" class="btn-solid" style="padding:0.28rem 0.72rem; font-size:0.75rem;">✓ Import Pasted Config</button>
+              <button type="button" id="verified-import-btn" class="btn-outline" style="padding:0.28rem 0.72rem; font-size:0.75rem;">↑ Upload .json File</button>
+              <input type="file" id="verified-import-file" accept=".json,application/json" class="is-hidden">
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="verified-modal-footer">
+        <span class="metric-dim mono" style="font-size:0.72rem;">Stored locally in browser · 0 server telemetry</span>
+        <button type="button" id="verified-restore-all" class="btn-outline" style="padding:0.28rem 0.65rem; font-size:0.76rem;">↩ Reset All</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Curated Threat Radar RSS Feed Subscription Modal -->
+  <div id="rss-modal" class="search-modal" role="dialog" aria-modal="true" aria-label="Curated RSS feed builder">
+    <div class="search-dialog" style="max-width:600px;">
+      <div class="hunt-picker-head" style="padding:0.95rem 1.15rem 0.7rem; margin-bottom:0; border-bottom:1px solid var(--border);">
+        <div>
+          <span class="badge badge-accent">📡 CURATED RSS 2.0 FEED</span>
+          <h3 class="hunt-picker-title">Watch Your Filtered Threat Radar via RSS</h3>
+          <p class="hunt-picker-sub">Paste this personalized feed URL into <strong>Microsoft Teams</strong>, <strong>Slack</strong>, <strong>Feedly</strong>, or any RSS reader — it automatically applies your active Silence Packs &amp; Vendor Blocklist.</p>
+        </div>
+        <button type="button" id="rss-close" class="icon-btn" aria-label="Close">×</button>
+      </div>
+      <div style="padding:0.95rem 1.15rem; display:flex; flex-direction:column; gap:0.85rem;">
+        <div>
+          <div class="mono metric-dim" style="font-size:0.72rem; margin-bottom:0.4rem;">INCLUDE IN YOUR RSS FEED:</div>
+          <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+            <label class="mini-tab active" style="cursor:pointer; display:inline-flex; align-items:center; gap:0.3rem;"><input type="checkbox" id="rss-inc-kev" checked> 🔥 KEV Exploited</label>
+            <label class="mini-tab active" style="cursor:pointer; display:inline-flex; align-items:center; gap:0.3rem;"><input type="checkbox" id="rss-inc-vendor" checked> 📡 Vendor PSIRTs</label>
+            <label class="mini-tab active" style="cursor:pointer; display:inline-flex; align-items:center; gap:0.3rem;"><input type="checkbox" id="rss-inc-cert" checked> 🏛 CERTs &amp; Non-CVE</label>
+            <label class="mini-tab active" style="cursor:pointer; display:inline-flex; align-items:center; gap:0.3rem;"><input type="checkbox" id="rss-inc-cve" checked> Critical CVEs</label>
+          </div>
+        </div>
+        <div style="display:flex; gap:0.85rem; flex-wrap:wrap; align-items:center; justify-content:space-between;">
+          <div style="display:flex; gap:0.45rem; align-items:center;">
+            <span class="mono metric-dim" style="font-size:0.72rem;">MIN CVSS:</span>
+            <select id="rss-min-cvss" class="tool-select" style="width:auto; padding:0.26rem 0.55rem; font-size:0.78rem;">
+              <option value="9.8" selected>9.8+ (Highest Signal)</option>
+              <option value="9.5">9.5+</option>
+              <option value="9.0">9.0+ (All Critical)</option>
+            </select>
+          </div>
+          <label style="display:inline-flex; align-items:center; gap:0.4rem; font-size:0.78rem; cursor:pointer;">
+            <input type="checkbox" id="rss-apply-silence" checked>
+            <span id="rss-silence-summary">Apply my Silence Rules</span>
+          </label>
+        </div>
+        <div>
+          <div class="mono metric-dim" style="font-size:0.72rem; margin-bottom:0.35rem;">YOUR PERSONALIZED RSS URL:</div>
+          <div style="display:flex; gap:0.45rem; align-items:center;">
+            <input type="text" id="rss-url-output" class="tool-input mono" readonly style="flex:1; font-size:0.74rem; padding:0.42rem 0.6rem;">
+            <button type="button" id="rss-copy-btn" class="btn-solid" style="padding:0.42rem 0.8rem; font-size:0.76rem; white-space:nowrap;">📋 Copy URL</button>
+          </div>
+          <div class="mono metric-dim" id="rss-copy-status" style="font-size:0.72rem; margin-top:0.35rem;">Stateless &amp; private — filters live on the edge, zero accounts or tracking.</div>
+        </div>
+      </div>
+      <div class="verified-modal-footer">
+        <a id="rss-preview-link" href="/index.xml" target="_blank" rel="noopener noreferrer" class="btn-outline" style="padding:0.28rem 0.68rem; font-size:0.76rem; text-decoration:none;">↗ Open Live RSS XML</a>
+        <a href="{{ "/index.xml" | relURL }}" target="_blank" rel="noopener noreferrer" class="metric-dim mono" style="font-size:0.72rem;">Site Articles RSS (/index.xml)</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Quick Undo Bar after 1-click homepage card silence -->
+  <div id="silence-undo-bar" class="silence-undo-bar is-hidden" role="status" aria-live="polite"></div>
+
+  <!-- Non-Blocking New CVE (<1h) Toast Notification -->
+  <div id="new-cve-toast" class="new-cve-toast is-hidden" role="status" aria-live="polite"></div>
+
+  {{ $vcJs := resources.Get "js/vault-crypto.js" | minify | fingerprint }}
+  <script defer src="{{ $vcJs.RelPermalink }}" integrity="{{ $vcJs.Data.Integrity }}"></script>
+  {{ $vsJs := resources.Get "js/vault-sync.js" | minify | fingerprint }}
+  <script defer src="{{ $vsJs.RelPermalink }}" integrity="{{ $vsJs.Data.Integrity }}"></script>
+  {{ $radarJs := resources.Get "js/radar-client.js" | minify | fingerprint }}
+  <script defer src="{{ $radarJs.RelPermalink }}" integrity="{{ $radarJs.Data.Integrity }}"></script>
+  {{ $js := resources.Get "js/main.js" | minify | fingerprint }}
+  <script defer src="{{ $js.RelPermalink }}" integrity="{{ $js.Data.Integrity }}"></script>
+
+  {{ if .Store.Get "hasMermaid" }}
+  {{ $mermaidVendor := resources.Get "js/vendor/mermaid.min.js" | fingerprint }}
+  <script defer src="{{ $mermaidVendor.RelPermalink }}" integrity="{{ $mermaidVendor.Data.Integrity }}"></script>
+  {{ $mermaidJs := resources.Get "js/mermaid-init.js" | minify | fingerprint }}
+  <script defer src="{{ $mermaidJs.RelPermalink }}" integrity="{{ $mermaidJs.Data.Integrity }}"></script>
+  {{ end }}
+</body>
+</html>

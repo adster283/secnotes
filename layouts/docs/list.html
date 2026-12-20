@@ -1,0 +1,55 @@
+{{ define "main" }}
+<div class="docs-layout">
+  <!-- Left Sidebar: Main Docs Sections & Tool Headings (scales cleanly as sections grow) -->
+  {{ if .TableOfContents }}
+  <aside class="sidebar" aria-label="Documentation sections">
+    <details class="mobile-drawer" open>
+      <summary class="mobile-drawer-summary">
+        <span>Documentation Sections</span>
+        <span class="drawer-chevron">▾</span>
+      </summary>
+      <div class="sidebar-label hide-mobile">Sections &amp; Headings</div>
+      <div class="docs-toc-left">
+        {{ .TableOfContents }}
+      </div>
+    </details>
+  </aside>
+  {{ end }}
+
+  <article class="article-wrap article-wrap-guide prose">
+    <div class="article-meta article-meta-bar">
+      <div class="article-meta-left">
+        <span class="badge badge-accent">📖 HANDBOOK</span>
+        <span class="badge badge-muted">{{ .ReadingTime }} min read</span>
+        <span class="badge badge-cyan">Shareable Site Guide</span>
+      </div>
+      <button type="button" id="wide-mode-toggle" class="mini-tab" title="Toggle focus wide reading mode">⇔ Focus Mode</button>
+    </div>
+    <h1>{{ .Title }}</h1>
+    {{ .Content }}
+  </article>
+
+  <!-- Right Sidebar: Jump To Feature Quick Links -->
+  <aside class="toc-sidebar" aria-label="Jump to feature">
+    <div class="sidebar-label">Jump To Feature</div>
+    <ul class="sidebar-nav">
+      <li><a href="{{ "/" | relURL }}">🏠 Threat Radar (Home)</a></li>
+      <li><a href="{{ "/cve/" | relURL }}">🔎 Live Any-CVE Deep-Dive</a></li>
+      <li><a href="{{ "/hunting/" | relURL }}">🎯 Hunting &amp; KQL Catalog</a></li>
+      <li><a href="{{ "/hunting/builder/" | relURL }}">⚡ Interactive KQL Builder</a></li>
+      <li><a href="{{ "/hunting/templates/" | relURL }}">📋 Exposure &amp; User Templates</a></li>
+      <li><a href="{{ "/tools/" | relURL }}">🧰 Analyst Tools Hub</a></li>
+      <li><a href="{{ "/tools/ip-domain/" | relURL }}">🔍 Unified IOC &amp; Hash Triage</a></li>
+      <li><a href="{{ "/tools/ioc-extractor/" | relURL }}">✂ IOC Extractor &amp; Defanger</a></li>
+      <li><a href="{{ "/tools/email-analyzer/" | relURL }}">✉ Email Header/.eml Analyzer</a></li>
+      <li><a href="{{ "/tools/email-dns/" | relURL }}">🛡 Email DNS Auditor</a></li>
+      <li><a href="{{ "/tools/cert-recon/" | relURL }}">🔐 Cert &amp; Lookalike Recon</a></li>
+      <li><a href="{{ "/tools/secchef/" | relURL }}">🧪 SecChef (CyberChef-Lite)</a></li>
+      <li><a href="{{ "/tools/regex/" | relURL }}">.* Regex &amp; KQL Tester</a></li>
+      <li><a href="{{ "/guides/" | relURL }}">📚 Technical Guides</a></li>
+      <li><a href="{{ "/wiki/" | relURL }}">★ Useful Resources</a></li>
+      <li><a href="{{ "/kev/" | relURL }}">🚨 CISA KEV &amp; NCSC NZ</a></li>
+    </ul>
+  </aside>
+</div>
+{{ end }}

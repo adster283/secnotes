@@ -1,0 +1,17 @@
+.git
+.github
+node_modules
+public
+resources
+.wrangler
+.env
+.env.*
+!.env.example
+.dev.vars
+.hugo_build.lock
+coverage
+data
+secnotes
+tests
+worker
+wrangler.toml

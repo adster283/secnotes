@@ -1,0 +1,46 @@
+{{- $items := slice -}}
+{{- range site.RegularPages -}}
+  {{- $type := "PAGE" -}}
+  {{- if eq .Section "guides" -}}{{- $type = "GUIDE" -}}
+  {{- else if eq .Section "tools" -}}{{- $type = "TOOL" -}}
+  {{- else if eq .Section "docs" -}}{{- $type = "DOCS" -}}
+  {{- else if eq .Section "hunting" -}}
+    {{- if eq .Params.queryType "template" -}}{{- $type = "TEMPLATE" -}}{{- else -}}{{- $type = "KQL" -}}{{- end -}}
+  {{- else if eq .Section "wiki" -}}{{- $type = "RESOURCE" -}}{{- end -}}
+  {{- $extra := slice -}}
+  {{- with .Params.category -}}{{- $extra = $extra | append . -}}{{- end -}}
+  {{- with .Params.templatePattern -}}{{- $extra = $extra | append . -}}{{- end -}}
+  {{- with .Params.cve -}}{{- $extra = $extra | append (delimit . " ") -}}{{- end -}}
+  {{- with .Params.tables -}}{{- $extra = $extra | append (delimit . " ") -}}{{- end -}}
+  {{- with .Params.platform -}}{{- $extra = $extra | append (delimit . " ") -}}{{- end -}}
+  {{- with .Params.tags -}}{{- $extra = $extra | append (delimit . " ") -}}{{- end -}}
+  {{- $summary := .Params.summary | default .Description | default (.Summary | plainify | truncate 140) -}}
+  {{- $searchText := lower (printf "%s %s %s %s" .Title $summary (delimit $extra " ") $type) -}}
+  {{- $items = $items | append (dict
+    "type" $type
+    "title" .Title
+    "summary" $summary
+    "url" .RelPermalink
+    "external" false
+    "searchText" $searchText
+  ) -}}
+  {{- if eq .Section "wiki" -}}
+    {{- $catTitle := .Title -}}
+    {{- range .Params.groups -}}
+      {{- $groupName := .name -}}
+      {{- range .items -}}
+        {{- $rTags := delimit (.tags | default slice) " " -}}
+        {{- $rSearch := lower (printf "%s %s %s %s %s wiki resource" .name .desc $rTags $catTitle $groupName) -}}
+        {{- $items = $items | append (dict
+          "type" "RESOURCE"
+          "title" (cond (eq .star true) (printf "★ %s" .name) .name)
+          "summary" (printf "%s · %s" $catTitle .desc | truncate 140)
+          "url" .url
+          "external" true
+          "searchText" $rSearch
+        ) -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- $items | jsonify -}}

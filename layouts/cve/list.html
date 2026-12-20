@@ -1,0 +1,217 @@
+{{ define "main" }}
+{{ $kev := .Site.Data.kev }}
+{{ $crit := .Site.Data.critical_cves }}
+{{ $ncsc := .Site.Data.ncsc_nz }}
+
+{{/* Compact local snapshot for instant paint before live CVE.org / NVD enrichment completes */}}
+{{ $localMap := dict }}
+{{ if and $kev $kev.vulnerabilities }}
+  {{ $kevRel := $kev.dateReleased | default "" }}
+  {{ $kevRelDate := cond (ge (len $kevRel) 10) (substr $kevRel 0 10) "" }}
+  {{ range $kev.vulnerabilities }}
+    {{ $ts := cond (and (ne $kevRel "") (eq .dateAdded $kevRelDate)) $kevRel (printf "%sT12:00:00Z" .dateAdded) }}
+    {{ $localMap = merge $localMap (dict .cveID (dict
+      "cve" .cveID
+      "title" .vulnerabilityName
+      "description" .shortDescription
+      "vendor" .vendorProject
+      "product" .product
+      "publishedAt" $ts
+      "inKev" true
+      "kevDateAdded" .dateAdded
+      "kevDueDate" .dueDate
+      "kevAction" .requiredAction
+      "ransomware" (eq .knownRansomwareCampaignUse "Known")
+      "epss" (.epss | default nil)
+      "epssPct" (.epssPct | default "")
+      "cwes" (.cwes | default slice)
+    )) }}
+  {{ end }}
+{{ end }}
+{{ if and $crit $crit.cves }}
+  {{ range $crit.cves }}
+    {{ $prev := index $localMap .cveID | default (dict) }}
+    {{ $localMap = merge $localMap (dict .cveID (merge $prev (dict
+      "cve" .cveID
+      "description" (.summary | default ($prev.description | default ""))
+      "publishedAt" (.publishedAt | default ($prev.publishedAt | default ""))
+      "cvssScore" .cvssScore
+      "cvssVector" (.cvssVector | default "")
+      "inKev" (or .inKev ($prev.inKev | default false))
+      "epss" (.epss | default ($prev.epss | default nil))
+      "epssPct" (.epssPct | default ($prev.epssPct | default ""))
+      "advisoryUrl" (.advisoryUrl | default "")
+      "cwes" (.cwes | default ($prev.cwes | default slice))
+    ))) }}
+  {{ end }}
+{{ end }}
+{{ if and $ncsc $ncsc.alerts }}
+  {{ range $ncsc.alerts }}
+    {{ if .cveID }}
+      {{ $prev := index $localMap .cveID | default (dict) }}
+      {{ $localMap = merge $localMap (dict .cveID (merge $prev (dict
+        "cve" .cveID
+        "ncscNz" true
+        "ncscTitle" .title
+        "ncscUrl" .url
+        "ncscDate" .date
+        "description" ($prev.description | default .summary)
+        "publishedAt" ($prev.publishedAt | default .publishedAt)
+      ))) }}
+    {{ end }}
+  {{ end }}
+{{ end }}
+
+{{ $hotCves := slice }}
+{{ if and $kev $kev.vulnerabilities }}
+  {{ range first 4 $kev.vulnerabilities }}
+    {{ if not (in $hotCves .cveID) }}{{ $hotCves = $hotCves | append .cveID }}{{ end }}
+  {{ end }}
+{{ end }}
+{{ if and $crit $crit.cves }}
+  {{ range first 4 (sort $crit.cves "publishedAt" "desc") }}
+    {{ if and (lt (len $hotCves) 6) (not (in $hotCves .cveID)) }}{{ $hotCves = $hotCves | append .cveID }}{{ end }}
+  {{ end }}
+{{ end }}
+{{ if eq (len $hotCves) 0 }}
+  {{ $hotCves = slice "CVE-2024-1709" "CVE-2021-44228" "CVE-2025-29927" "CVE-2024-38474" }}
+{{ end }}
+
+<div class="cve-deep-shell" id="cve-deep-shell">
+
+  <div class="page-header" style="margin-bottom:1.1rem;">
+    <div class="article-meta" style="margin-bottom:0.45rem;">
+      <a href="{{ "/" | relURL }}" class="badge badge-cyan">← Threat Radar</a>
+      <a href="{{ "/kev/" | relURL }}" class="badge badge-muted">KEV &amp; NCSC NZ</a>
+      <a href="{{ "/hunting/builder/" | relURL }}" class="badge badge-muted">⚡ Bulk KQL Builder</a>
+      <span class="badge badge-accent">🔎 LIVE ANY-CVE LOOKUP</span>
+      <span class="badge badge-muted" title="Sends only the CVE ID to CVE.org CNA, NVD API 2.0, GHSA, FIRST EPSS, OTX, ThreatFox, Nuclei & PoC-in-GitHub">🌐 Live Lookup (CVE ID only)</span>
+    </div>
+    <h1 id="cd-page-h1">Live CVE Deep-Dive &amp; KQL Workbench</h1>
+    <p>Look up <strong>any CVE</strong> — even brand-new vendor advisories (Broadcom/VMware, Cisco, Fortinet, Microsoft, Palo Alto) not yet on the homepage. Fetches live CVE.org CNA + NVD records, affected products &amp; fixed versions, CVSS vector breakdown, EPSS, IOCs, PoCs, and generates Defender XDR / Sentinel KQL on demand.</p>
+  </div>
+
+  <div class="privacy-banner privacy-live" style="margin-bottom:1rem;">
+    <strong>🌐 Data &amp; Privacy Disclosure:</strong> Only the public <strong>CVE ID</strong> is sent to the secnotes Cloudflare Worker (which aggregates CVE.org, NVD, GHSA, Shodan CVEDB, EPSS, OTX &amp; ThreatFox). <strong>Storage:</strong> Cached temporarily at the Cloudflare edge (30m); your "Mark Not Vulnerable" status is saved only in this browser's local cache.
+  </div>
+
+  <!-- Instant Any-CVE Search Bar -->
+  <div class="cve-hero-input" style="margin-bottom:1.15rem;">
+    <div class="cve-hero-row">
+      <div class="cve-input-wrap">
+        <span class="cve-input-prompt">CVE://</span>
+        <input type="text"
+               id="cd-cve-input"
+               placeholder="Enter any CVE ID (e.g. CVE-2026-22719, CVE-2024-1709) or paste an advisory snippet..."
+               autocomplete="off"
+               spellcheck="false"
+               aria-label="Enter any CVE ID to look up live">
+      </div>
+      <button type="button" id="cd-go-btn" class="btn-solid cve-go-btn">🔎 Lookup CVE</button>
+    </div>
+    <div class="cve-hero-subbar">
+      <div class="cve-quick-chips">
+        <span class="metric-dim mono">Recent Radar:</span>
+        {{ range $hotCves }}
+          <button type="button" class="mini-tab" data-cd-quick="{{ . }}">{{ . }}</button>
+        {{ end }}
+      </div>
+      <div class="cve-hero-opts">
+        <a id="cd-open-bulk" class="mini-tab" href="{{ "/hunting/builder/" | relURL }}" title="Switch to Bulk Multi-CVE Builder">⚡ Bulk Builder →</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Loading / Status Banner -->
+  <div id="cd-status-bar" class="cve-intel-card is-hidden"></div>
+
+  <!-- Main Live CVE Breakdown Container -->
+  <div id="cd-content" class="is-hidden">
+    <!-- 1. Executive Risk Header Card -->
+    <section class="cd-card cd-hero-card" id="cd-hero-card"></section>
+
+    <!-- 2. Technical Overview + CVSS Vector Breakdown + Workarounds -->
+    <div class="cd-two-col">
+      <section class="cd-card" id="cd-overview-card"></section>
+      <section class="cd-card" id="cd-metrics-card"></section>
+    </div>
+
+    <!-- 3. Affected Products & Versions Table -->
+    <section class="cd-card" id="cd-affected-card"></section>
+
+    <!-- 3b. Related / Grouped CVEs (Same Advisory, Release Wave, or Product) -->
+    <section class="cd-card is-hidden" id="cd-related-card"></section>
+
+    <!-- 4. Built-In Interactive KQL Workbench -->
+    <section class="cd-card cd-kql-section" id="cd-kql-section">
+      <div class="cd-card-head">
+        <div>
+          <h2 class="cd-section-title"><span class="hash">#</span> Ready-to-Run Defender / Sentinel KQL</h2>
+          <p class="cd-section-sub" id="cd-kql-sub">Auto-generated from live affected products, TVM CVE IDs, and discovered IOCs.</p>
+        </div>
+        <div class="cve-hero-opts">
+          <div class="mini-tabs" role="group" aria-label="Query Mode">
+            <button type="button" class="mini-tab active" data-cd-mode="device" title="Fast Defender TVM + installed software exposure check">💻 Affected Devices</button>
+            <button type="button" class="mini-tab" data-cd-mode="ioc" title="Post-exploitation IOCs, Nuclei paths & Defender alerts only">🎯 IOC Hunt</button>
+            <button type="button" class="mini-tab" data-cd-mode="both" title="Correlate affected devices + IOCs in one query">⚡ IOC + Devices</button>
+          </div>
+          <div class="mini-tabs" role="group" aria-label="Platform">
+            <button type="button" class="mini-tab active" data-cd-platform="xdr">Defender XDR</button>
+            <button type="button" class="mini-tab" data-cd-platform="sentinel">Sentinel</button>
+          </div>
+          <div class="mini-tabs" role="group" aria-label="Lookback">
+            <button type="button" class="mini-tab" data-cd-lookback="7d">7d</button>
+            <button type="button" class="mini-tab active" data-cd-lookback="30d">30d</button>
+            <button type="button" class="mini-tab" data-cd-lookback="90d">90d</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Curated Software Exposure Template Callout (shown when matched!) -->
+      <div id="cd-template-banner" class="cd-template-banner is-hidden"></div>
+
+      <div class="builder-ide" style="margin-top:0.65rem;">
+        <div class="builder-ide-header">
+          <div class="builder-ide-file">
+            <span class="status-dot"></span>
+            <span id="cd-kql-filename">CVE-Affected-Devices.kql</span>
+          </div>
+          <div class="builder-ide-stats">
+            <span class="badge badge-cyan" id="cd-kql-lines">0 lines</span>
+            <span class="badge badge-muted" id="cd-kql-meta">Defender XDR · Affected Devices · 30d</span>
+          </div>
+        </div>
+        <div class="builder-ide-toolbar">
+          <button type="button" id="cd-kql-copy" class="btn-solid">⎘ Copy KQL</button>
+          <button type="button" id="cd-kql-download" class="btn-outline">↓ Download .kql</button>
+          <a id="cd-kql-builder-link" class="btn-outline" href="{{ "/hunting/builder/" | relURL }}">⚡ Open in Bulk Builder →</a>
+        </div>
+        <div class="builder-code-scroll cve-code-tall">
+          <pre class="builder-code"><code id="cd-kql-code"></code></pre>
+        </div>
+      </div>
+
+      <details class="cve-extra-drawer" style="margin-top:0.75rem;">
+        <summary>+ Paste extra IOCs from an advisory / ticket (IPs, domains, URLs, hashes)</summary>
+        <div class="cve-extra-body">
+          <textarea id="cd-extra-raw" rows="2" placeholder="Paste raw or defanged IPs (1.2.3[.]4), URLs (hxxps://...), domains, or SHA256/MD5 hashes to merge straight into the IOC KQL..."></textarea>
+          <div style="display:flex; gap:0.5rem; margin-top:0.5rem; align-items:center;">
+            <button type="button" id="cd-extra-add" class="btn-solid" style="padding:0.32rem 0.7rem; font-size:0.75rem;">⚡ Merge into KQL</button>
+            <button type="button" id="cd-extra-clear" class="btn-outline" style="padding:0.32rem 0.7rem; font-size:0.75rem;">Clear Extra</button>
+            <span id="cd-extra-status" class="metric-dim mono" style="font-size:0.74rem;"></span>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <!-- 5. Threat Intel IOCs, PoCs & Vendor Advisories -->
+    <div class="cd-two-col">
+      <section class="cd-card" id="cd-iocs-card"></section>
+      <section class="cd-card" id="cd-refs-card"></section>
+    </div>
+  </div>
+</div>
+
+{{ $cveJs := resources.Get "js/cve-lookup.js" | minify | fingerprint }}
+<script defer src="{{ $cveJs.RelPermalink }}" integrity="{{ $cveJs.Data.Integrity }}"></script>
+{{ end }}

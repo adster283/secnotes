@@ -1,0 +1,132 @@
+{{ define "main" }}
+{{ $isTemplate := eq .Params.queryType "template" }}
+<div class="single-layout single-layout-wide">
+  <article class="article-wrap article-wrap-wide prose">
+    <div class="article-meta article-meta-bar">
+      <div class="article-meta-left">
+        {{ if $isTemplate }}
+          <a href="{{ "/hunting/templates/" | relURL }}" class="badge badge-accent">← Hunting Templates</a>
+          <a href="{{ "/hunting/" | relURL }}" class="badge badge-muted">All Hunting</a>
+        {{ else }}
+          <a href="{{ "/hunting/" | relURL }}" class="badge badge-cyan">← Hunting Queries</a>
+        {{ end }}
+        {{ with .Params.category }}<span class="badge badge-muted">{{ . }}</span>{{ end }}
+        {{ with .Params.severity }}
+          <span class="badge {{ if eq . "critical" }}badge-danger{{ else if eq . "high" }}badge-warn{{ else }}badge-muted{{ end }}">{{ upper . }}</span>
+        {{ end }}
+        {{ with .Params.lookback }}<span class="badge badge-cyan">Lookback: {{ . }}</span>{{ end }}
+        <span>{{ .Date.Format "2006-01-02" }}</span>
+      </div>
+      <button type="button" id="quick-copy-kql" class="btn-solid" style="padding:0.28rem 0.7rem; font-size:0.74rem;" title="Copy KQL query directly to clipboard">⎘ Copy KQL</button>
+    </div>
+
+    <h1>{{ .Title }}</h1>
+
+    <div class="hunt-meta-box">
+      {{ with .Params.templatePattern }}
+      <div>
+        <span class="hunt-meta-label">Pattern</span>
+        <span class="badge badge-accent">{{ . }}</span>
+      </div>
+      {{ end }}
+      {{ with .Params.platform }}
+      <div>
+        <span class="hunt-meta-label">Platform</span>
+        {{ range . }}<span class="badge badge-muted" style="margin-right:0.25rem;">{{ . }}</span>{{ end }}
+      </div>
+      {{ end }}
+      {{ with .Params.tables }}
+      <div>
+        <span class="hunt-meta-label">KQL Tables ({{ len . }})</span>
+        {{ range . }}<span class="badge badge-cyan" style="margin:0 0.25rem 0.25rem 0;">{{ . }}</span>{{ end }}
+      </div>
+      {{ end }}
+      {{ with .Params.cve }}
+      <div>
+        <span class="hunt-meta-label">CVE / Reference</span>
+        {{ range . }}
+          <span class="badge badge-danger" style="margin:0 0.25rem 0.25rem 0;">{{ . }}</span>
+          {{ if findRE `^CVE-\d{4}-\d+$` . }}
+            <span class="epss-pill epss-na" style="margin:0 0.35rem 0.25rem 0;" data-epss-cve="{{ . }}" title="FIRST EPSS 30-day exploitation probability">EPSS …</span>
+          {{ end }}
+        {{ end }}
+      </div>
+      {{ end }}
+      {{ with .Params.mitre }}
+      <div>
+        <span class="hunt-meta-label">MITRE ATT&amp;CK</span>
+        {{ range . }}<span class="badge badge-accent" style="margin-right:0.25rem;">{{ . }}</span>{{ end }}
+      </div>
+      {{ end }}
+    </div>
+
+    {{ if $isTemplate }}
+    <!-- Dead-Simple Inline Template Customizer (Optional: tweak platform, tenancy, output detail, or open full KQL builder) -->
+    <details class="tpl-customizer" id="tpl-customizer" data-builder-preset="{{ .Params.builderPreset | default "" }}" data-title="{{ .Title }}">
+      <summary class="tpl-customizer-summary">
+        <span>⚙ Customize Query Output, Tenancy or Platform <span class="metric-dim">(optional — default query below is ready to copy)</span></span>
+        <span class="drawer-chevron">▾</span>
+      </summary>
+      <div class="tpl-customizer-body">
+        <div class="tpl-customizer-row">
+          <div class="tpl-ctrl-group">
+            <span class="mono tpl-ctrl-label">Platform</span>
+            <div class="mini-tabs" role="group" aria-label="Platform">
+              <button type="button" class="mini-tab active" data-tc-plat="xdr">Defender XDR</button>
+              <button type="button" class="mini-tab" data-tc-plat="sentinel">Sentinel</button>
+            </div>
+          </div>
+          <div class="tpl-ctrl-group">
+            <span class="mono tpl-ctrl-label">Tenancy</span>
+            <div class="mini-tabs" role="group" aria-label="Tenancy">
+              <button type="button" class="mini-tab active" data-tc-tenant="single">Single-Tenant</button>
+              <button type="button" class="mini-tab" data-tc-tenant="multi">Multi-Tenant</button>
+            </div>
+          </div>
+          <div class="tpl-ctrl-group">
+            <span class="mono tpl-ctrl-label">Output Detail</span>
+            <div class="mini-tabs" role="group" aria-label="Output Detail">
+              <button type="button" class="mini-tab active" data-tc-detail="default" title="Original opinionated template output">Default</button>
+              <button type="button" class="mini-tab" data-tc-detail="quick" title="Minimal DeviceName + Tenancy + Versions/CVEs list">Quick List</button>
+              <button type="button" class="mini-tab" data-tc-detail="summary" title="PriorityTier + plain-English TriageSummary + Top 15 CVEs">Triage Summary</button>
+              <button type="button" class="mini-tab" data-tc-detail="full" title="Full investigation columns">Full Dump</button>
+            </div>
+          </div>
+        </div>
+        <div class="tpl-customizer-row" style="margin-top:0.55rem; justify-content:space-between;">
+          <label class="mono" style="font-size:0.76rem; display:inline-flex; align-items:center; gap:0.35rem; cursor:pointer;">
+            <input type="checkbox" id="tc-add-network"> + Add Optional Inbound Exposure &amp; Notable Open Ports (7d <code>DeviceNetworkEvents</code>)
+          </label>
+          <div style="display:flex; gap:0.45rem; align-items:center; flex-wrap:wrap;">
+            <button type="button" id="tc-copy-custom" class="btn-solid" style="padding:0.28rem 0.68rem; font-size:0.75rem;">⎘ Copy Customized KQL</button>
+            <button type="button" id="tc-reset" class="mini-tab">Reset</button>
+            <a id="tc-open-builder" class="btn-outline" style="padding:0.28rem 0.68rem; font-size:0.75rem;" href="{{ "/hunting/builder/" | relURL }}{{ with .Params.builderPreset }}?tech={{ . }}{{ end }}">⚡ Open in Full Builder ↗</a>
+          </div>
+        </div>
+        <div id="tc-status" class="metric-dim mono" style="font-size:0.72rem; margin-top:0.45rem;"></div>
+      </div>
+    </details>
+    {{ end }}
+
+    {{ .Content }}
+
+    {{ with .Params.tags }}
+    <div class="article-meta" style="margin-top:2rem; padding-top:1rem; border-top:1px solid var(--border);">
+      <span>Tags:</span>
+      {{ range . }}<a class="badge badge-muted" href="{{ printf "/tags/%s/" (. | urlize) | relURL }}">#{{ . }}</a>{{ end }}
+    </div>
+    {{ end }}
+  </article>
+
+  {{ if .TableOfContents }}
+  <aside class="toc-sidebar" aria-label="On this page">
+    <div class="sidebar-label">On this page</div>
+    {{ .TableOfContents }}
+  </aside>
+  {{ end }}
+</div>
+{{ if $isTemplate }}
+{{ $tcJs := resources.Get "js/template-customizer.js" | minify | fingerprint }}
+<script defer src="{{ $tcJs.RelPermalink }}" integrity="{{ $tcJs.Data.Integrity }}"></script>
+{{ end }}
+{{ end }}

@@ -1,0 +1,226 @@
+{{ define "main" }}
+{{ $isTemplatesPage := eq .RelPermalink "/hunting/templates/" }}
+{{ $allPages := where .RegularPagesRecursive.ByDate.Reverse "Layout" "ne" "builder" }}
+{{ $templatePages := where $allPages "Params.queryType" "template" }}
+{{ $huntPages := where $allPages "Params.queryType" "ne" "template" }}
+
+<div class="page-header">
+  <div class="article-meta" style="margin-bottom:0.5rem;">
+    {{ if $isTemplatesPage }}
+      <a href="{{ "/hunting/" | relURL }}" class="badge badge-cyan">← All Hunting Queries</a>
+      <span class="badge badge-accent">{{ len $templatePages }} READY-TO-RUN REPORTS</span>
+    {{ else }}
+      <span class="badge badge-cyan">{{ len $allPages }} QUERIES</span>
+      <a href="{{ "/hunting/templates/" | relURL }}" class="badge badge-accent">{{ len $templatePages }} KEV &amp; Software Triage Reports →</a>
+    {{ end }}
+  </div>
+  <h1>{{ .Title }}</h1>
+  {{ with .Description }}<p>{{ . }}</p>{{ end }}
+</div>
+
+<!-- Pattern Highlight Banner -->
+<div class="template-banner">
+  <div class="template-banner-body">
+    <div class="template-banner-title">
+      <span class="badge badge-accent">READY-TO-PASTE TENANCY REPORTS</span>
+      <strong>Spot a KEV on the Home Screen → Copy, Paste &amp; Triage in Defender XDR</strong>
+    </div>
+    <p>
+      Pre-built per-device KQL reports for your priority critical infrastructure (Microsoft, Cisco, Palo Alto, Fortinet, Zscaler, Netskope, UniFi, F5, SonicWall, Ivanti, Citrix, VMware, Hyper-V, Veeam, Apache, Adobe, RMMs, OpenSSL, Java, 7-Zip, cURL). Each outputs ranked <strong>TriagePriority (1–8)</strong>, <strong>PatchWave (Wave 1–4)</strong>, <strong>LegacyOS</strong>, and <strong>RecommendedActions</strong>.
+    </p>
+  </div>
+  {{ if not $isTemplatesPage }}
+  <div class="template-banner-actions">
+    <a class="btn-solid" href="{{ "/hunting/builder/" | relURL }}">⚡ Launch KQL Builder</a>
+    <a class="btn-outline" href="{{ "/hunting/templates/" | relURL }}">All {{ len $templatePages }} Templates →</a>
+  </div>
+  {{ else }}
+  <div class="template-banner-actions">
+    <a class="btn-solid" href="{{ "/hunting/builder/" | relURL }}">⚡ Launch KQL Builder</a>
+    <a class="btn-outline" href="{{ "/hunting/templates/master-software-cve-exposure-template/" | relURL }}">Master Blueprint</a>
+  </div>
+  {{ end }}
+</div>
+
+<!-- Live Filter Bar -->
+<div class="filter-bar">
+  <input id="hunt-search" class="filter-input" type="search" placeholder="Search by vendor, software (e.g. Cisco, Fortinet, Apache, VMware, RMM), CVE, or KQL table..." aria-label="Filter hunting queries">
+  <div class="filter-pills" role="group" aria-label="Filter by software category">
+    <button type="button" class="filter-pill active" data-filter-cat="all">All Categories</button>
+    <button type="button" class="filter-pill" data-filter-cat="email investigation">✉ Email Investigation</button>
+    <button type="button" class="filter-pill" data-filter-cat="device investigation">🖥 Device Investigation</button>
+    <button type="button" class="filter-pill" data-filter-cat="user investigation">👤 User Investigation</button>
+    <button type="button" class="filter-pill" data-filter-cat="vpn & edge">VPN &amp; Edge</button>
+    <button type="button" class="filter-pill" data-filter-cat="web & app servers">Web &amp; App</button>
+    <button type="button" class="filter-pill" data-filter-cat="microsoft & os">Microsoft &amp; OS</button>
+    <button type="button" class="filter-pill" data-filter-cat="rmm & virtualization">Virt, Backup &amp; RMM</button>
+    <button type="button" class="filter-pill" data-filter-cat="libraries & tools">Libraries &amp; Tools</button>
+    {{ if not $isTemplatesPage }}
+    <button type="button" class="filter-pill" data-filter-cat="threat hunt">Threat Hunts</button>
+    {{ end }}
+  </div>
+  <div class="filter-pills" role="group" aria-label="Filter by severity">
+    <button type="button" class="filter-pill active" data-filter-severity="all">All Sev</button>
+    <button type="button" class="filter-pill" data-filter-severity="critical">Critical</button>
+    <button type="button" class="filter-pill" data-filter-severity="high">High</button>
+  </div>
+</div>
+
+<!-- Interactive MITRE ATT&CK Tactic Coverage Bar -->
+{{ $tacticOrder := slice "Initial Access" "Execution" "Persistence" "Privilege Escalation" "Defense Evasion" "Credential Access" "Collection" "Exfiltration" "Impact" }}
+<div class="mitre-bar" role="group" aria-label="Filter by MITRE ATT&CK tactic">
+  <span class="mitre-bar-label mono">ATT&amp;CK:</span>
+  <button type="button" class="mini-tab active" data-filter-tactic="all">All Tactics</button>
+  {{ range $tactic := $tacticOrder }}
+    {{ $count := 0 }}
+    {{ range $allPages }}
+      {{ $ts := partial "mitre-tactics.html" .Params.mitre }}
+      {{ if in $ts $tactic }}{{ $count = add $count 1 }}{{ end }}
+    {{ end }}
+    {{ if gt $count 0 }}
+    <button type="button" class="mini-tab" data-filter-tactic="{{ lower $tactic }}">{{ $tactic }} <span class="metric-dim">({{ $count }})</span></button>
+    {{ end }}
+  {{ end }}
+</div>
+
+{{ if and (not $isTemplatesPage) (gt (len $templatePages) 0) }}
+<div class="hunt-section-group" data-group="template">
+  <div class="section-head">
+    <h2 class="section-title">
+      <span class="hash">#</span> Pre-Made KEV &amp; Software Exposure Reports
+      <span class="badge badge-accent">{{ len $templatePages }}</span>
+    </h2>
+    <a class="section-more" href="{{ "/hunting/templates/" | relURL }}">Templates Only View →</a>
+  </div>
+  <div class="feed-list" style="margin-bottom: 2rem;">
+    {{ range $templatePages }}
+    {{ $cat := .Params.category | default "Libraries & Tools" }}
+    {{ $platforms := delimit (.Params.platform | default slice) "," }}
+    {{ $tables := delimit (.Params.tables | default slice) " " }}
+    {{ $cves := delimit (.Params.cve | default slice) " " }}
+    {{ $tags := delimit (.Params.tags | default slice) " " }}
+    {{ $mitreCodes := delimit (.Params.mitre | default slice) " " }}
+    {{ $tactics := delimit (partial "mitre-tactics.html" .Params.mitre) "|" }}
+    {{ $search := printf "%s %s %s %s %s %s %s %s %s template triage priority patchwave" .Title (.Params.summary | default .Summary) $cat $platforms $tables $cves $tags $mitreCodes $tactics }}
+    <a class="feed-card feed-card-template hunt-card"
+       href="{{ .RelPermalink }}"
+       data-kind="template"
+       data-cat="{{ lower $cat }}"
+       data-tactics="{{ lower $tactics }}"
+       data-platforms="{{ $platforms }}"
+       data-severity="{{ .Params.severity | default "info" }}"
+       data-search="{{ $search }}">
+      <div class="feed-card-meta">
+        <span class="badge badge-accent">{{ upper $cat }}</span>
+        {{ with .Params.severity }}
+          <span class="badge {{ if eq . "critical" }}badge-danger{{ else if eq . "high" }}badge-warn{{ else }}badge-muted{{ end }}">{{ upper . }}</span>
+        {{ end }}
+        {{ range .Params.cve }}<span class="badge badge-danger">{{ . }}</span>{{ end }}
+        {{ with .Params.lookback }}<span class="badge badge-cyan">{{ . }}</span>{{ end }}
+        <span>{{ .Date.Format "2006-01-02" }}</span>
+      </div>
+      <h3 class="feed-card-title">{{ .Title }}</h3>
+      <p class="feed-card-summary">{{ .Params.summary | default (.Summary | plainify | truncate 180) }}</p>
+      {{ with .Params.tables }}
+      <div class="feed-card-meta" style="margin-top:0.55rem; margin-bottom:0;">
+        <span>Tables:</span>
+        {{ range . }}<span class="badge badge-muted">{{ . }}</span>{{ end }}
+      </div>
+      {{ end }}
+    </a>
+    {{ end }}
+  </div>
+</div>
+
+<div class="hunt-section-group" data-group="hunt">
+  <div class="section-head">
+    <h2 class="section-title">
+      <span class="hash">#</span> Threat Hunting &amp; Detection Queries
+      <span class="badge badge-cyan">{{ len $huntPages }}</span>
+    </h2>
+  </div>
+  <div class="feed-list">
+    {{ range $huntPages }}
+    {{ $platforms := delimit (.Params.platform | default slice) "," }}
+    {{ $tables := delimit (.Params.tables | default slice) " " }}
+    {{ $cves := delimit (.Params.cve | default slice) " " }}
+    {{ $tags := delimit (.Params.tags | default slice) " " }}
+    {{ $mitreCodes := delimit (.Params.mitre | default slice) " " }}
+    {{ $tactics := delimit (partial "mitre-tactics.html" .Params.mitre) "|" }}
+    {{ $search := printf "%s %s %s %s %s %s %s %s threat hunt" .Title (.Params.summary | default .Summary) $platforms $tables $cves $tags $mitreCodes $tactics }}
+    <a class="feed-card hunt-card"
+       href="{{ .RelPermalink }}"
+       data-kind="hunt"
+       data-cat="threat hunt"
+       data-tactics="{{ lower $tactics }}"
+       data-platforms="{{ $platforms }}"
+       data-severity="{{ .Params.severity | default "info" }}"
+       data-search="{{ $search }}">
+      <div class="feed-card-meta">
+        <span class="badge badge-cyan">KQL HUNT</span>
+        {{ with .Params.severity }}
+          <span class="badge {{ if eq . "critical" }}badge-danger{{ else if eq . "high" }}badge-warn{{ else }}badge-muted{{ end }}">{{ upper . }}</span>
+        {{ end }}
+        {{ range .Params.platform }}<span class="badge badge-muted">{{ . }}</span>{{ end }}
+        {{ range .Params.cve }}<span class="badge badge-danger">{{ . }}</span>{{ end }}
+        <span>{{ .Date.Format "2006-01-02" }}</span>
+      </div>
+      <h3 class="feed-card-title">{{ .Title }}</h3>
+      <p class="feed-card-summary">{{ .Params.summary | default (.Summary | plainify | truncate 180) }}</p>
+      {{ with .Params.tables }}
+      <div class="feed-card-meta" style="margin-top:0.55rem; margin-bottom:0;">
+        <span>Tables:</span>
+        {{ range . }}<span class="badge badge-muted">{{ . }}</span>{{ end }}
+      </div>
+      {{ end }}
+    </a>
+    {{ end }}
+  </div>
+</div>
+{{ else }}
+<!-- Dedicated /hunting/templates/ view -->
+<div class="feed-list">
+  {{ range $allPages }}
+  {{ $cat := .Params.category | default "Libraries & Tools" }}
+  {{ $platforms := delimit (.Params.platform | default slice) "," }}
+  {{ $tables := delimit (.Params.tables | default slice) " " }}
+  {{ $cves := delimit (.Params.cve | default slice) " " }}
+  {{ $tags := delimit (.Params.tags | default slice) " " }}
+  {{ $mitreCodes := delimit (.Params.mitre | default slice) " " }}
+  {{ $tactics := delimit (partial "mitre-tactics.html" .Params.mitre) "|" }}
+  {{ $search := printf "%s %s %s %s %s %s %s %s %s template triage priority patchwave" .Title (.Params.summary | default .Summary) $cat $platforms $tables $cves $tags $mitreCodes $tactics }}
+  <a class="feed-card feed-card-template hunt-card"
+     href="{{ .RelPermalink }}"
+     data-kind="template"
+     data-cat="{{ lower $cat }}"
+     data-tactics="{{ lower $tactics }}"
+     data-platforms="{{ $platforms }}"
+     data-severity="{{ .Params.severity | default "info" }}"
+     data-search="{{ $search }}">
+    <div class="feed-card-meta">
+      <span class="badge badge-accent">{{ upper $cat }}</span>
+      {{ with .Params.severity }}
+        <span class="badge {{ if eq . "critical" }}badge-danger{{ else if eq . "high" }}badge-warn{{ else }}badge-muted{{ end }}">{{ upper . }}</span>
+      {{ end }}
+      {{ range .Params.cve }}<span class="badge badge-danger">{{ . }}</span>{{ end }}
+      {{ with .Params.lookback }}<span class="badge badge-cyan">{{ . }}</span>{{ end }}
+      <span>{{ .Date.Format "2006-01-02" }}</span>
+    </div>
+    <h2 class="feed-card-title">{{ .Title }}</h2>
+    <p class="feed-card-summary">{{ .Params.summary | default (.Summary | plainify | truncate 180) }}</p>
+    {{ with .Params.tables }}
+    <div class="feed-card-meta" style="margin-top:0.55rem; margin-bottom:0;">
+      <span>Tables:</span>
+      {{ range . }}<span class="badge badge-muted">{{ . }}</span>{{ end }}
+    </div>
+    {{ end }}
+  </a>
+  {{ end }}
+</div>
+{{ end }}
+
+<div id="hunt-empty" class="empty-terminal" style="display:none; margin-top:1rem;">
+  <div class="cmd">$ grep -i query ./hunting/</div>
+  <div>No hunting queries matched your filter. Need a custom CVE? Start with the <a href="{{ "/hunting/templates/master-software-cve-exposure-template/" | relURL }}">Master Software &amp; CVE Template</a>.</div>
+</div>
+{{ end }}

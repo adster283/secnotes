@@ -1,0 +1,102 @@
+{{ define "main" }}
+<div class="tool-shell" id="tool-regex">
+  <div class="page-header" style="margin-bottom:1.1rem;">
+    <div class="article-meta" style="margin-bottom:0.45rem;">
+      <a href="{{ "/tools/" | relURL }}" class="badge badge-cyan">← All Tools</a>
+      <span class="badge badge-accent">🔒 100% IN-BROWSER · LOCAL ONLY</span>
+    </div>
+    <h1>Regex &amp; KQL Pattern Tester</h1>
+    <p>Test regular expressions live against sample logs with match highlighting, capture group inspection, built-in SOC detection presets, and a 1-click KQL <code>matches regex</code> snippet generator.</p>
+  </div>
+
+  <div class="privacy-banner privacy-local">
+    <strong>🔒 Data &amp; Privacy Disclosure:</strong> Safe for internal logs, command lines, and alert telemetry — all regex execution runs <strong>100% locally in your browser</strong>. <strong>Zero data leaves your device and nothing is stored.</strong>
+  </div>
+
+  <div class="tool-card-panel">
+    <div class="regex-bar">
+      <div class="cve-input-wrap" style="flex:1;">
+        <span class="cve-input-prompt">/</span>
+        <input type="text" id="rx-pattern" class="mono" placeholder="Enter regex pattern..." autocomplete="off" spellcheck="false">
+        <span class="cve-input-prompt">/</span>
+      </div>
+      <div class="mini-tabs" role="group" aria-label="Regex flags">
+        <button type="button" class="mini-tab active" data-flag="g" title="Global">g</button>
+        <button type="button" class="mini-tab active" data-flag="i" title="Case insensitive">i</button>
+        <button type="button" class="mini-tab active" data-flag="m" title="Multiline">m</button>
+        <button type="button" class="mini-tab" data-flag="s" title="Dot matches newline">s</button>
+      </div>
+    </div>
+
+    <div class="regex-presets">
+      <span class="metric-dim mono">SOC Presets:</span>
+      <button type="button" class="mini-tab" data-preset="ipv4">IPv4</button>
+      <button type="button" class="mini-tab" data-preset="cve">CVE IDs</button>
+      <button type="button" class="mini-tab" data-preset="url">URLs</button>
+      <button type="button" class="mini-tab" data-preset="sha256">SHA-256</button>
+      <button type="button" class="mini-tab" data-preset="psenc">PowerShell -enc</button>
+      <button type="button" class="mini-tab" data-preset="lolbins">LOLBins</button>
+      <button type="button" class="mini-tab" data-preset="winpath">Windows Paths</button>
+      <button type="button" class="mini-tab" data-preset="email">Emails</button>
+    </div>
+
+    <div id="rx-error" class="hint-item hint-danger is-hidden" style="margin-top:0.65rem;"></div>
+  </div>
+
+  <div class="secchef-io-grid" style="margin-top:1rem;">
+    <div class="tool-section-card">
+      <div class="tool-section-head">
+        <h3>Sample Logs / Test String</h3>
+        <button type="button" id="rx-sample" class="mini-tab">Load Sample Logs</button>
+      </div>
+      <textarea id="rx-input" class="tool-textarea mono" rows="11" placeholder="Paste Defender/Sentinel log lines, command lines, or emails here..."></textarea>
+    </div>
+
+    <div class="tool-section-card">
+      <div class="tool-section-head">
+        <h3>Highlighted Matches <span id="rx-count" class="badge badge-cyan">0 matches</span></h3>
+        <div style="display:flex; gap:0.4rem;">
+          <button type="button" id="rx-copy-matches" class="mini-tab">⎘ Copy Matches</button>
+          <button type="button" id="rx-copy-dynamic" class="mini-tab">⎘ KQL dynamic([])</button>
+        </div>
+      </div>
+      <div id="rx-highlight" class="regex-highlight-box mono"></div>
+    </div>
+  </div>
+
+  <!-- KQL Snippet Generator -->
+  <div class="tool-section-card" style="margin-top:1rem;">
+    <div class="tool-section-head">
+      <h3>KQL <code>matches regex</code> Snippet</h3>
+      <div style="display:flex; gap:0.45rem; align-items:center; flex-wrap:wrap;">
+        <select id="rx-kql-field" class="tool-select mono" aria-label="KQL table and column">
+          <option value="DeviceProcessEvents|ProcessCommandLine">DeviceProcessEvents · ProcessCommandLine</option>
+          <option value="DeviceNetworkEvents|RemoteUrl">DeviceNetworkEvents · RemoteUrl</option>
+          <option value="DeviceFileEvents|FolderPath">DeviceFileEvents · FolderPath</option>
+          <option value="EmailEvents|Subject">EmailEvents · Subject</option>
+          <option value="UrlClickEvents|Url">UrlClickEvents · Url</option>
+          <option value="SigninLogs|UserAgent">SigninLogs · UserAgent</option>
+        </select>
+        <button type="button" id="rx-copy-kql" class="btn-solid" style="padding:0.3rem 0.7rem; font-size:0.78rem;">⎘ Copy KQL</button>
+      </div>
+    </div>
+    <pre class="builder-code tool-code-box"><code id="rx-kql-out"></code></pre>
+  </div>
+
+  <!-- Capture Groups Table -->
+  <div class="tool-section-card" style="margin-top:1rem;">
+    <h3>Matched Strings &amp; Capture Groups</h3>
+    <div class="kev-table-wrap">
+      <table class="kev-table">
+        <thead>
+          <tr><th>#</th><th>Full Match</th><th>Capture Groups</th><th>Index</th></tr>
+        </thead>
+        <tbody id="rx-groups-body"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{{ $js := resources.Get "js/tool-regex.js" | minify | fingerprint }}
+<script defer src="{{ $js.RelPermalink }}" integrity="{{ $js.Data.Integrity }}"></script>
+{{ end }}

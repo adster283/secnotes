@@ -1,0 +1,42 @@
+{{ define "main" }}
+<div class="page-header">
+  <h1>{{ .Title }}</h1>
+  <p>
+    Live Known Exploited Vulnerabilities &amp; CERT/Vendor advisories served dynamically from <code>/api/radar.json</code> (refreshed every 30 minutes).
+    Need to hunt exposed endpoints? See <a href="{{ "/hunting/templates/" | relURL }}">Exposure &amp; Triage Priority Templates</a> or <a href="{{ "/hunting/builder/" | relURL }}">Live CVE → KQL Builder</a>.
+  </p>
+</div>
+
+<div class="filter-bar">
+  <input id="kev-search" class="filter-input" type="search" placeholder="Filter KEVs by CVE ID, vendor, product, or ransomware..." aria-label="Filter CISA KEVs">
+  <div class="filter-pills" role="group" aria-label="KEV quick filters">
+    <button type="button" class="filter-pill active" data-kev-filter="all">All</button>
+    <button type="button" class="filter-pill" data-kev-filter="fresh">Last 48h</button>
+    <button type="button" class="filter-pill" data-kev-filter="ncsc">Advisories</button>
+    <button type="button" class="filter-pill" data-kev-filter="infra">★ Priority Infra</button>
+    <button type="button" class="filter-pill" data-kev-filter="cloud">☁ Cloud / K8s</button>
+    <button type="button" class="filter-pill" data-kev-filter="highepss">EPSS ≥ 10%</button>
+    <button type="button" class="filter-pill" data-kev-filter="ransomware">Known Ransomware</button>
+  </div>
+</div>
+
+<div class="kev-panel">
+  <div class="kev-table-wrap">
+    <table class="kev-table">
+      <thead>
+        <tr>
+          <th>CVE</th>
+          <th>EPSS</th>
+          <th>Vendor / Product</th>
+          <th>Vulnerability &amp; Required Action</th>
+          <th>Added</th>
+          <th>Due</th>
+        </tr>
+      </thead>
+      <tbody id="kev-table-body">
+        <tr><td colspan="6" class="metric-dim mono" style="padding:1rem;">Loading live KEV &amp; advisory feed from <code>/api/radar.json</code>…</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+{{ end }}

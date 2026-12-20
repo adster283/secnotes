@@ -1,0 +1,29 @@
+{{ define "main" }}
+<div class="single-layout">
+  <article class="article-wrap prose">
+    <div class="article-meta">
+      {{ with .Parent }}<a href="{{ .RelPermalink }}" class="badge badge-accent">← {{ .Title }}</a>{{ end }}
+      <span>{{ .ReadingTime }} min read</span>
+      {{ with .Date }}<span>{{ .Format "2006-01-02" }}</span>{{ end }}
+      {{ with .Params.repo }}<a href="{{ . }}" target="_blank" rel="noopener" class="badge badge-cyan">GitHub Repo ↗</a>{{ end }}
+    </div>
+
+    <h1>{{ .Title }}</h1>
+    {{ .Content }}
+
+    {{ with .Params.tags }}
+    <div class="article-meta" style="margin-top:2rem; padding-top:1rem; border-top:1px solid var(--border);">
+      <span>Tags:</span>
+      {{ range . }}<a class="badge badge-muted" href="{{ printf "/tags/%s/" (. | urlize) | relURL }}">#{{ . }}</a>{{ end }}
+    </div>
+    {{ end }}
+  </article>
+
+  {{ if .TableOfContents }}
+  <aside class="toc-sidebar" aria-label="On this page">
+    <div class="sidebar-label">On this page</div>
+    {{ .TableOfContents }}
+  </aside>
+  {{ end }}
+</div>
+{{ end }}

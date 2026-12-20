@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Build & local cache outputs
+public/
+resources/
+coverage/
+.hugo_build.lock
+
+# Cloudflare / Wrangler local state & secrets
+.wrangler/
+.dev.vars
+.env
+.env.local
+.env.*.local
+
+# OS / Editor noise
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# Local Go binary & vault data
+/secnotes
+data/

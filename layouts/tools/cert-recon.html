@@ -1,0 +1,117 @@
+{{ define "main" }}
+<div class="tool-shell" id="tool-cert-recon">
+  <div class="page-header" style="margin-bottom:1.1rem;">
+    <div class="article-meta" style="margin-bottom:0.45rem;">
+      <a href="{{ "/tools/" | relURL }}" class="badge badge-cyan">← All Tools</a>
+      <span class="badge badge-cyan">🌐 LIVE LOOKUP · WORKER + CRT.SH + 1.1.1.1 DoH</span>
+      <a href="{{ "/tools/ip-domain/" | relURL }}" class="badge badge-muted">IP &amp; Domain Triage →</a>
+    </div>
+    <h1>Cert Transparency, Subdomains &amp; Lookalike Recon</h1>
+    <p>Inspect Certificate Transparency logs (<code>crt.sh</code>) for related subdomains and recent TLS certs, audit HTTPS security headers, hunt <strong>live resolving lookalike / typosquatting domains</strong> (highlighting active MX phishing risk), and generate a Defender XDR lookalike hunt query.</p>
+  </div>
+
+  <div class="privacy-banner privacy-live">
+    <strong>🌐 Data &amp; Privacy Disclosure:</strong> Clicking <em>Run Recon</em> sends <strong>only the domain name you enter</strong> to the secnotes Cloudflare Worker (which queries <code>crt.sh</code>, checks HTTPS headers on that domain, and verifies lookalike candidates via Cloudflare <code>1.1.1.1</code> DoH). <strong>Storage:</strong> Cached temporarily at the Cloudflare edge (30m) for rate-limit protection; zero user tracking or database storage.
+  </div>
+
+  <div class="tool-card-panel">
+    <div class="cve-hero-row">
+      <div class="cve-input-wrap" style="flex:1;">
+        <span class="cve-input-prompt">CERT://</span>
+        <input type="text" id="cr-domain" placeholder="company.co.nz  or  microsoft.com" autocomplete="off" spellcheck="false">
+      </div>
+      <button type="button" id="cr-run" class="btn-solid cve-go-btn">🔐 Run Recon</button>
+    </div>
+    <div class="cve-quick-chips" style="margin-top:0.65rem;">
+      <span class="metric-dim mono">Try:</span>
+      <button type="button" class="mini-tab" data-cr-demo="ncsc.govt.nz">ncsc.govt.nz</button>
+      <button type="button" class="mini-tab" data-cr-demo="xero.com">xero.com</button>
+      <button type="button" class="mini-tab" data-cr-demo="github.com">github.com</button>
+      <button type="button" class="mini-tab" data-cr-demo="cloudflare.com">cloudflare.com</button>
+    </div>
+  </div>
+
+  <div id="cr-status" class="metric-dim mono" style="margin-top:0.75rem;"></div>
+
+  <div id="cr-results" class="tool-results is-hidden">
+    <!-- Summary Strip -->
+    <div class="tool-section-card">
+      <div class="tool-section-head">
+        <div>
+          <span class="badge badge-cyan">CERT &amp; LOOKALIKE RECON</span>
+          <h2 id="cr-title" class="mono" style="margin:0.35rem 0 0; font-size:1.25rem;">—</h2>
+        </div>
+        <div id="cr-pivots" class="tool-inline-pivots"></div>
+      </div>
+      <div id="cr-summary-tags" class="triage-tag-strip" style="margin-top:0.75rem;"></div>
+      <div id="cr-sources" class="metric-dim mono" style="margin-top:0.6rem; font-size:0.75rem;"></div>
+    </div>
+
+    <!-- Live Resolving Lookalike / Typosquatting Domains -->
+    <div class="tool-section-card">
+      <div class="tool-section-head">
+        <h3>Live Lookalike &amp; Typosquatting Domains <span id="cr-la-count" class="badge badge-warn">0 live</span></h3>
+        <span class="metric-dim mono" style="font-size:0.74rem;">Checked phish keywords, alt TLDs, typos &amp; homoglyphs via 1.1.1.1 DoH</span>
+      </div>
+      <div class="kev-table-wrap">
+        <table class="kev-table">
+          <thead>
+            <tr>
+              <th>Lookalike Domain</th>
+              <th>Variant Type</th>
+              <th>Mail Risk (MX)</th>
+              <th>Resolved IPs</th>
+              <th>Pivot</th>
+            </tr>
+          </thead>
+          <tbody id="cr-lookalikes-body"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Subdomains & HTTPS Security Headers Grid -->
+    <div class="dns-records-grid">
+      <div class="tool-section-card">
+        <div class="tool-section-head">
+          <h4>Discovered Subdomains (crt.sh) <span id="cr-sub-count" class="badge badge-cyan">0</span></h4>
+          <button type="button" id="cr-copy-subs" class="mini-tab">⎘ Copy List</button>
+        </div>
+        <div id="cr-subs-list" class="cr-sub-chips"></div>
+      </div>
+
+      <div class="tool-section-card">
+        <div class="tool-section-head">
+          <h4>HTTPS Security Headers</h4>
+          <span id="cr-hdr-badge" class="badge badge-muted">—</span>
+        </div>
+        <div id="cr-headers-body" class="hint-list"></div>
+      </div>
+    </div>
+
+    <!-- Recent Certificates Table -->
+    <div class="tool-section-card">
+      <h3>Recent Certificates (Certificate Transparency)</h3>
+      <div class="kev-table-wrap">
+        <table class="kev-table">
+          <thead>
+            <tr><th>Common Name</th><th>Issuer (CA)</th><th>Valid From</th><th>Expires</th></tr>
+          </thead>
+          <tbody id="cr-certs-body"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Lookalike Domain Defender XDR KQL Hunt -->
+    <div class="tool-section-card">
+      <div class="tool-section-head">
+        <h3>Defender XDR Lookalike Domain Hunt KQL (<code>EmailEvents</code> + <code>UrlClickEvents</code> + <code>DeviceNetworkEvents</code>)</h3>
+        <button type="button" id="cr-copy-kql" class="btn-solid" style="padding:0.3rem 0.72rem; font-size:0.78rem;">⎘ Copy KQL</button>
+      </div>
+      <pre class="builder-code tool-code-box"><code id="cr-kql"></code></pre>
+    </div>
+  </div>
+</div>
+
+{{ $js := resources.Get "js/tool-cert-recon.js" | minify | fingerprint }}
+<script defer src="{{ $js.RelPermalink }}" integrity="{{ $js.Data.Integrity }}"></script>
+{{ end }}

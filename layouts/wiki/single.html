@@ -1,0 +1,130 @@
+{{ define "main" }}
+{{ $categories := .Parent.RegularPages.ByWeight }}
+{{ $totalAll := 0 }}
+{{ range $categories }}
+  {{ range .Params.groups }}{{ $totalAll = add $totalAll (len .items) }}{{ end }}
+{{ end }}
+{{ $pageCount := 0 }}
+{{ $pageStarred := 0 }}
+{{ range .Params.groups }}
+  {{ range .items }}
+    {{ $pageCount = add $pageCount 1 }}
+    {{ if .star }}{{ $pageStarred = add $pageStarred 1 }}{{ end }}
+  {{ end }}
+{{ end }}
+
+<div class="wiki-layout wiki-layout-single">
+  <!-- Left Category Sidebar -->
+  <aside class="wiki-sidebar" aria-label="Wiki categories">
+    <details class="mobile-drawer">
+      <summary class="mobile-drawer-summary">
+        <span>Browse Resource Categories</span>
+        <span class="drawer-chevron">▾</span>
+      </summary>
+      <div class="sidebar-label hide-mobile">Resource Index</div>
+      <ul class="sidebar-nav wiki-cat-nav">
+        <li>
+          <a href="{{ "/wiki/" | relURL }}">
+            <span class="wiki-nav-icon">◈</span>
+            <span>All Resources</span>
+            <span class="wiki-nav-count">{{ $totalAll }}</span>
+          </a>
+        </li>
+        {{ range $categories }}
+        {{ $catCount := 0 }}
+        {{ range .Params.groups }}{{ $catCount = add $catCount (len .items) }}{{ end }}
+        <li>
+          <a href="{{ .RelPermalink }}"{{ if eq .RelPermalink $.RelPermalink }} class="active"{{ end }}>
+            <span class="wiki-nav-icon">{{ .Params.icon | default "›" }}</span>
+            <span>{{ .Params.shortTitle | default .Title }}</span>
+            <span class="wiki-nav-count">{{ $catCount }}</span>
+          </a>
+        </li>
+        {{ end }}
+      </ul>
+    </details>
+  </aside>
+
+  <!-- Main Category Content -->
+  <div class="wiki-main">
+    <div class="page-header wiki-header">
+      <div class="article-meta" style="margin-bottom:0.45rem;">
+        <a href="{{ "/wiki/" | relURL }}" class="badge badge-accent">← Wiki Index</a>
+        <span class="badge badge-cyan">{{ $pageCount }} RESOURCES</span>
+        <span class="badge badge-warn">★ {{ $pageStarred }} TOP PICKS</span>
+      </div>
+      <h1>{{ with .Params.icon }}<span style="color:var(--accent); margin-right:0.35rem;">{{ . }}</span>{{ end }}{{ .Title }}</h1>
+      {{ with .Description }}<p>{{ . }}</p>{{ end }}
+    </div>
+
+    <!-- In-Page Live Filter Bar -->
+    <div class="filter-bar wiki-filter-bar">
+      <input id="wiki-search" class="filter-input" type="search" placeholder="Filter {{ .Title }} by name, tag, or description..." aria-label="Filter category resources">
+      <div class="filter-pills" role="group" aria-label="Filter category">
+        <button type="button" class="filter-pill" id="wiki-star-toggle" data-wiki-star="false">★ Top Picks ({{ $pageStarred }})</button>
+        <button type="button" class="filter-pill active" data-wiki-tag="all">All</button>
+        <button type="button" class="filter-pill" data-wiki-tag="free">Free</button>
+        <button type="button" class="filter-pill" data-wiki-tag="oss">Open Source</button>
+        <button type="button" class="filter-pill" data-wiki-tag="api">API</button>
+        <button type="button" class="filter-pill" data-wiki-tag="self-hosted">Self-Hosted</button>
+      </div>
+    </div>
+
+    {{ with .Content }}
+    <div class="prose" style="margin-bottom:1.5rem;">{{ . }}</div>
+    {{ end }}
+
+    {{ range .Params.groups }}
+    <section class="wiki-group" id="{{ .name | urlize }}">
+      <h2 class="wiki-group-title wiki-group-title-lg">
+        <span class="hash">#</span> {{ .name }}
+        <span class="badge badge-muted">{{ len .items }}</span>
+      </h2>
+      <ul class="wiki-list">
+        {{ range .items }}
+        {{ $tagStr := delimit (.tags | default slice) " " }}
+        {{ $search := lower (printf "%s %s %s %s" .name .desc $tagStr .url) }}
+        <li class="wiki-item{{ if .star }} is-starred{{ end }}"
+            data-starred="{{ if .star }}true{{ else }}false{{ end }}"
+            data-tags="{{ lower $tagStr }}"
+            data-search="{{ $search }}">
+          <div class="wiki-item-main">
+            {{ if .star }}<span class="wiki-star" title="Top recommendation">★</span>{{ else }}<span class="wiki-bullet">›</span>{{ end }}
+            <a class="wiki-link" href="{{ .url }}" target="_blank" rel="noopener">{{ .name }}</a>
+            <span class="wiki-sep">—</span>
+            <span class="wiki-desc">{{ .desc }}</span>
+          </div>
+          {{ with .tags }}
+          <div class="wiki-item-tags">
+            {{ range . }}
+              <span class="wiki-tag {{ if eq . "free" }}wiki-tag-free{{ else if eq . "oss" }}wiki-tag-oss{{ else if eq . "api" }}wiki-tag-api{{ else if eq . "self-hosted" }}wiki-tag-self{{ end }}">{{ . }}</span>
+            {{ end }}
+          </div>
+          {{ end }}
+        </li>
+        {{ end }}
+      </ul>
+    </section>
+    {{ end }}
+
+    <div id="wiki-empty" class="empty-terminal" style="display:none; margin-top:1rem;">
+      <div class="cmd">$ grep -i resource ./wiki/{{ .File.ContentBaseName }}</div>
+      <div>No resources matched your filter in this category.</div>
+    </div>
+  </div>
+
+  <!-- Right On-Page Subcategory TOC (Desktop) -->
+  {{ with .Params.groups }}
+  <aside class="toc-sidebar" aria-label="On this page">
+    <div class="sidebar-label">Sections</div>
+    <nav>
+      <ul>
+        {{ range . }}
+        <li><a href="#{{ .name | urlize }}">{{ .name }}</a></li>
+        {{ end }}
+      </ul>
+    </nav>
+  </aside>
+  {{ end }}
+</div>
+{{ end }}

@@ -1,0 +1,71 @@
+{{ define "main" }}
+<div class="page-header">
+  <div class="article-meta" style="margin-bottom:0.45rem;">
+    <span class="badge badge-accent">🔒 PRIVACY-FIRST SOC WORKBENCH</span>
+    <span class="badge badge-muted">Local processing by default · Network calls always disclosed</span>
+  </div>
+  <h1>Analyst Tools</h1>
+  <p>Everyday security analyst utilities built directly into secnotes. Tools marked <strong>🔒 100% In-Browser</strong> never transmit your data anywhere; tools marked <strong>🌐 Live Lookup</strong> explicitly show what query is sent before you click run.</p>
+</div>
+
+{{ $tools := .RegularPages.ByWeight }}
+{{ $localTools := where $tools "Params.privacy" "local" }}
+{{ $liveTools := where $tools "Params.privacy" "live" }}
+
+<div class="tools-section-head">
+  <h2><span class="hash">#</span> 100% In-Browser Tools <span class="badge badge-accent">🔒 Zero Server Interaction</span></h2>
+  <p class="metric-dim">Safe for sensitive incident headers, internal logs, tokens, and customer data — everything runs locally in JavaScript.</p>
+</div>
+
+<div class="tools-grid">
+  {{ range $localTools }}
+  <a class="tool-card" href="{{ .RelPermalink }}">
+    <div class="tool-card-top">
+      <span class="tool-icon">{{ .Params.icon | default "🧰" }}</span>
+      <span class="badge badge-accent">🔒 100% In-Browser</span>
+    </div>
+    <h3>{{ .Title }}</h3>
+    <p>{{ .Params.summary }}</p>
+    <div class="tool-card-tags">
+      {{ range .Params.tags }}<span class="badge badge-muted">{{ . }}</span>{{ end }}
+    </div>
+  </a>
+  {{ end }}
+</div>
+
+<div class="tools-section-head" style="margin-top:2rem;">
+  <h2><span class="hash">#</span> Live Threat &amp; DNS Lookups <span class="badge badge-cyan">🌐 Explicit Network Queries</span></h2>
+  <p class="metric-dim">Queries only the specific domain, IP, or CVE you submit via Cloudflare 1.1.1.1 DoH or your fail-safe Cloudflare Worker.</p>
+</div>
+
+<div class="tools-grid">
+  {{ range $liveTools }}
+  <a class="tool-card" href="{{ .RelPermalink }}">
+    <div class="tool-card-top">
+      <span class="tool-icon">{{ .Params.icon | default "🌐" }}</span>
+      <span class="badge badge-cyan">🌐 {{ .Params.privacyNote | default "Live Lookup" }}</span>
+    </div>
+    <h3>{{ .Title }}</h3>
+    <p>{{ .Params.summary }}</p>
+    <div class="tool-card-tags">
+      {{ range .Params.tags }}<span class="badge badge-muted">{{ . }}</span>{{ end }}
+    </div>
+  </a>
+  {{ end }}
+
+  <a class="tool-card" href="{{ "/hunting/builder/" | relURL }}">
+    <div class="tool-card-top">
+      <span class="tool-icon">⚡</span>
+      <span class="badge badge-cyan">🌐 Live CVE IDs Only</span>
+    </div>
+    <h3>CVE → IOC KQL Generator (Single &amp; Bulk)</h3>
+    <p>Enter a single CVE, comma list, or paste a full advisory to pull live OTX, ThreatFox, Nuclei, PoC-in-GitHub &amp; EPSS into one Defender XDR / Sentinel query.</p>
+    <div class="tool-card-tags">
+      <span class="badge badge-muted">KQL</span>
+      <span class="badge badge-muted">Bulk CVE</span>
+      <span class="badge badge-muted">OTX</span>
+      <span class="badge badge-muted">ThreatFox</span>
+    </div>
+  </a>
+</div>
+{{ end }}
