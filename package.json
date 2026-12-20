@@ -12,8 +12,8 @@
     "dry-run": "hugo --gc --minify --cleanDestinationDir && node ./node_modules/wrangler/bin/wrangler.js deploy --dry-run"
   },
   "devDependencies": {
-    "mermaid": "^11.4.0",
-    "vitest": "^3.0.0",
-    "wrangler": "^4.0.0"
+    "mermaid": "^13.0.0",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.175.0"
   }
 }
