@@ -80,7 +80,7 @@ let CandidateDevices = materialize(RawHits | distinct DeviceId);
 let TopDeviceCves = DeviceTvmSoftwareVulnerabilities
     | where DeviceId in (CandidateDevices)
     | extend SevRank = case(VulnerabilitySeverityLevel =~ "Critical", 1, VulnerabilitySeverityLevel =~ "High", 2, 3)
-    | order by DeviceId asc, SevRank asc, CvssScore desc
+    | order by DeviceId asc, SevRank asc, CveId desc
     | summarize TopCves = make_set(strcat(CveId, " [", VulnerabilitySeverityLevel, " ", SoftwareName, "]"), 15), CriticalHighCveCount = countif(VulnerabilitySeverityLevel in~ ("Critical", "High")) by DeviceId;
 RawHits
 | summarize
@@ -102,9 +102,9 @@ RawHits
          CriticalHighCveCount = coalesce(CriticalHighCveCount, 0),
          IsVulnerable = TargetCveCount > 0,
          InternetFacing = case(isnull(IsInternetFacing), "Unknown", IsInternetFacing == true, "Yes", "No"),
-         RawOS = coalesce(nullif(OSVersionInfo, ""), nullif(OSPlatform, ""), nullif(OSDistribution, ""), nullif(OSVersion, ""), "Unknown"),
+         RawOS = case(isnotempty(OSVersionInfo), OSVersionInfo, isnotempty(OSPlatform), OSPlatform, isnotempty(OSDistribution), OSDistribution, isnotempty(OSVersion), OSVersion, "Unknown"),
          _OSCheck = strcat(OSPlatform, " ", OSDistribution, " ", OSVersionInfo),
-         DefenderStatus = strcat("Enrolled: ", coalesce(nullif(OnboardingStatus, ""), "Unknown"), " | Sensor: ", coalesce(nullif(SensorHealthState, ""), "Unknown"))
+         DefenderStatus = strcat("Enrolled: ", iff(isnotempty(OnboardingStatus), OnboardingStatus, "Unknown"), " | Sensor: ", iff(isnotempty(SensorHealthState), SensorHealthState, "Unknown"))
 | extend OSDisplay = case(
     _OSCheck has_any ("WindowsServer2025", "Server 2025"), "Windows Server 2025",
     _OSCheck has_any ("WindowsServer2022", "Server 2022"), "Windows Server 2022",

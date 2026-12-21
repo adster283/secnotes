@@ -116,7 +116,7 @@
     "not", "in", "has", "has_any", "has_all", "contains", "startswith", "endswith", "matches",
     "regex", "parse", "mv-expand", "tostring", "tolower", "toupper", "strcat", "strcat_array",
     "make_set", "make_list", "count", "dcount", "min", "max", "arg_max", "arg_min", "iff", "iif",
-    "case", "dynamic", "pack_array", "array_concat", "array_length", "parse_json", "nullif",
+    "case", "dynamic", "pack_array", "array_concat", "array_length", "parse_json",
     "ago", "datetime", "bin", "now", "isempty", "isnotempty", "isnull", "substring",
     "isnotnull", "materialize", "pack", "extract", "split", "coalesce"
   ]);

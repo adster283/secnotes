@@ -484,6 +484,18 @@ describe("Frontend Regression Checks (Script Order, CVE Lookup, KQL Builder, TV 
         if (/dynamic\(\[[^\]]*(strcat|iff|iif|tostring|column_ifexists|array_length)\s*\(/i.test(kql)) {
           errors.push(`${rel} block#${bi}: invalid dynamic([expr])`);
         }
+        if (/\b(nullif|ifnull|nvl)\s*\(/i.test(kql)) {
+          errors.push(`${rel} block#${bi}: invalid SQL function (nullif/ifnull/nvl)`);
+        }
+        if (/arg_max\([^)]+\)\./i.test(kql)) {
+          errors.push(`${rel} block#${bi}: invalid arg_max(...).field access`);
+        }
+        if (/IsCompliant\s*==\s*true/i.test(kql)) {
+          errors.push(`${rel} block#${bi}: invalid IsCompliant == true comparison (int vs bool)`);
+        }
+        if (/\bCvssScore\b/i.test(kql) && !/\bDeviceTvmSoftwareVulnerabilitiesKB\b/i.test(kql)) {
+          errors.push(`${rel} block#${bi}: references CvssScore without DeviceTvmSoftwareVulnerabilitiesKB`);
+        }
         const stages = kql.split(/\n\| /);
         for (let i = 0; i < stages.length - 1; i++) {
           const s1 = stages[i].trim();
@@ -556,6 +568,12 @@ describe("Frontend Regression Checks (Script Order, CVE Lookup, KQL Builder, TV 
               });
 
               expect(kql).not.toMatch(/dynamic\(\[[^\]]*(strcat|iff|iif|tostring|column_ifexists|array_length)\s*\(/i);
+              expect(kql).not.toMatch(/\b(nullif|ifnull|nvl)\s*\(/i);
+              expect(kql).not.toMatch(/arg_max\([^)]+\)\./i);
+              expect(kql).not.toMatch(/IsCompliant\s*==\s*true/i);
+              if (/\bCvssScore\b/i.test(kql)) {
+                expect(kql).toContain("DeviceTvmSoftwareVulnerabilitiesKB");
+              }
               expect(kql).toContain("OSDisplay");
               expect(kql).toContain("RawOS");
               expect(kql).toContain("LegacyOS");
@@ -603,8 +621,12 @@ describe("Frontend Regression Checks (Script Order, CVE Lookup, KQL Builder, TV 
     // Confirm all 3 consumers delegate to SecKqlEngine and builder exposes Windows Servers scope button
     expect(readFile("assets/js/kql-builder.js")).toContain("window.SecKqlEngine.buildUnifiedExposureQuery");
     expect(readFile("assets/js/cve-lookup.js")).toContain("window.SecKqlEngine.buildUnifiedExposureQuery");
-    expect(readFile("assets/js/template-customizer.js")).toContain("window.SecKqlEngine");
-    expect(readFile("assets/js/template-customizer.js")).not.toMatch(/dynamic\(\[[^\]]*(strcat|iff|iif|tostring|column_ifexists|array_length)\s*\(/i);
+    const tcSrc = readFile("assets/js/template-customizer.js");
+    expect(tcSrc).toContain("window.SecKqlEngine");
+    expect(tcSrc).not.toMatch(/dynamic\(\[[^\]]*(strcat|iff|iif|tostring|column_ifexists|array_length)\s*\(/i);
+    expect(tcSrc).not.toMatch(/\b(nullif|ifnull|nvl)\s*\(/i);
+    expect(tcSrc).not.toMatch(/arg_max\([^)]+\)\./i);
+    expect(tcSrc).not.toMatch(/IsCompliant\s*==\s*true/i);
     expect(readFile("layouts/hunting/builder.html")).toContain('data-scope="win-servers"');
     expect(readFile("layouts/hunting/single.html")).toContain('data-tc-scope="win-servers"');
   });

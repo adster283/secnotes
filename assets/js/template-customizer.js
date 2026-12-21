@@ -66,12 +66,12 @@
           `    DeviceTvmSecureConfigurationAssessment`,
           `    | where ConfigurationId == "scid-2010"`,
           `    | extend _AvCtx = parse_json(Context)`,
-          `    | extend _AvState = case(tostring(_AvCtx[0][0]) == "0", "Active", tostring(_AvCtx[0][0]) == "1", "Passive", tostring(_AvCtx[0][0]) == "2", "Disabled", tostring(_AvCtx[0][0]) == "4", "EDR Block Mode", IsCompliant == true, "Active", "Not Active / Passive")`,
+          `    | extend _AvState = case(tostring(_AvCtx[0][0]) == "0", "Active", tostring(_AvCtx[0][0]) == "1", "Passive", tostring(_AvCtx[0][0]) == "2", "Disabled", tostring(_AvCtx[0][0]) == "4", "EDR Block Mode", tostring(IsCompliant) in~ ("1", "true"), "Active", "Not Active / Passive")`,
           `    | summarize _AvState = take_any(_AvState) by DeviceId`,
           `) on DeviceId`,
-          `| extend DefenderEnrolled = coalesce(nullif(_OnboardingStatus, ""), column_ifexists("OnboardingStatus", ""), "Unknown"),`,
-          `         SensorStatus = coalesce(nullif(_SensorHealthState, ""), column_ifexists("SensorHealthState", ""), "Unknown"),`,
-          `         AvStatus = coalesce(nullif(_AvState, ""), "Unknown"),`,
+          `| extend DefenderEnrolled = case(isnotempty(_OnboardingStatus), _OnboardingStatus, isnotempty(column_ifexists("OnboardingStatus", "")), column_ifexists("OnboardingStatus", ""), "Unknown"),`,
+          `         SensorStatus = case(isnotempty(_SensorHealthState), _SensorHealthState, isnotempty(column_ifexists("SensorHealthState", "")), column_ifexists("SensorHealthState", ""), "Unknown"),`,
+          `         AvStatus = iff(isnotempty(_AvState), _AvState, "Unknown"),`,
           `         LastCheckIn = _LastCheckIn`,
           `| extend DefenderStatus = strcat("Enrolled: ", DefenderEnrolled, " | Sensor: ", SensorStatus, " | AV: ", AvStatus)`
         );
@@ -83,7 +83,8 @@
           `    | where ${tsCol} > ago(30d) and ActionType == "AntivirusScanCompleted"`,
           `    | extend _ScanIdx = tostring(parse_json(AdditionalFields).ScanTypeIndex)`,
           `    | extend _ScanKind = case(_ScanIdx == "1", "Quick", _ScanIdx == "2", "Full", _ScanIdx == "3", "Custom", "Scan")`,
-          `    | summarize LastAvScan = max(${tsCol}), LastAvScanType = arg_max(${tsCol}, _ScanKind)._ScanKind by DeviceId`,
+          `    | summarize arg_max(${tsCol}, _ScanKind) by DeviceId`,
+          `    | project DeviceId, LastAvScan = ${tsCol}, LastAvScanType = _ScanKind`,
           `) on DeviceId`
         );
       }

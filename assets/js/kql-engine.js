@@ -50,7 +50,7 @@
       `    | where DeviceId in (${candidateExpr})`,
       `    | where ConfigurationId == "scid-2010"`,
       `    | extend _AvCtx = parse_json(Context)`,
-      `    | extend AvStatus = case(tostring(_AvCtx[0][0]) == "0", "Active", tostring(_AvCtx[0][0]) == "1", "Passive", tostring(_AvCtx[0][0]) == "2", "Disabled", tostring(_AvCtx[0][0]) == "4", "EDR Block Mode", IsCompliant == true, "Active", "Not Active / Passive")`,
+      `    | extend AvStatus = case(tostring(_AvCtx[0][0]) == "0", "Active", tostring(_AvCtx[0][0]) == "1", "Passive", tostring(_AvCtx[0][0]) == "2", "Disabled", tostring(_AvCtx[0][0]) == "4", "EDR Block Mode", tostring(IsCompliant) in~ ("1", "true"), "Active", "Not Active / Passive")`,
       `    | summarize AvStatus = take_any(AvStatus) by DeviceId;`
     ];
   }
@@ -62,13 +62,14 @@
       `    | where ActionType == "AntivirusScanCompleted"`,
       `    | extend _ScanIdx = tostring(parse_json(AdditionalFields).ScanTypeIndex)`,
       `    | extend _ScanKind = case(_ScanIdx == "1", "Quick", _ScanIdx == "2", "Full", _ScanIdx == "3", "Custom", "Scan")`,
-      `    | summarize LastAvScan = max(${tsCol}), LastAvScanType = arg_max(${tsCol}, _ScanKind)._ScanKind by DeviceId;`
+      `    | summarize arg_max(${tsCol}, _ScanKind) by DeviceId`,
+      `    | project DeviceId, LastAvScan = ${tsCol}, LastAvScanType = _ScanKind;`
     ];
   }
 
   function buildOsNormalizationLines() {
     return [
-      `| extend RawOS = coalesce(nullif(OSVersionInfo, ""), nullif(OSPlatform, ""), nullif(OSDistribution, ""), nullif(OSVersion, ""), "Unknown"),`,
+      `| extend RawOS = case(isnotempty(OSVersionInfo), OSVersionInfo, isnotempty(OSPlatform), OSPlatform, isnotempty(OSDistribution), OSDistribution, isnotempty(OSVersion), OSVersion, "Unknown"),`,
       `         _OSCheck = strcat(OSPlatform, " ", OSDistribution, " ", OSVersionInfo)`,
       `| extend OSDisplay = case(`,
       `    _OSCheck has_any ("WindowsServer2025", "Server 2025"), "Windows Server 2025",`,
@@ -102,9 +103,9 @@
 
   function buildDefenderStatusExtends() {
     return [
-      `| extend DefenderEnrolled = coalesce(nullif(OnboardingStatus, ""), "Unknown"),`,
-      `         SensorStatus = coalesce(nullif(SensorHealthState, ""), "Unknown"),`,
-      `         AvStatus = coalesce(nullif(AvStatus, ""), "Unknown")`,
+      `| extend DefenderEnrolled = iff(isnotempty(OnboardingStatus), OnboardingStatus, "Unknown"),`,
+      `         SensorStatus = iff(isnotempty(SensorHealthState), SensorHealthState, "Unknown"),`,
+      `         AvStatus = iff(isnotempty(AvStatus), AvStatus, "Unknown")`,
       `| extend DefenderStatus = strcat("Enrolled: ", DefenderEnrolled, " | Sensor: ", SensorStatus, " | AV: ", AvStatus)`
     ];
   }
@@ -311,7 +312,7 @@
       lines.push(`let TopDeviceCves = DeviceTvmSoftwareVulnerabilities`);
       lines.push(`    | where DeviceId in (CandidateDevices)`);
       lines.push(`    | extend SevRank = case(VulnerabilitySeverityLevel =~ "Critical", 1, VulnerabilitySeverityLevel =~ "High", 2, VulnerabilitySeverityLevel =~ "Medium", 3, 4)`);
-      lines.push(`    | order by DeviceId asc, SevRank asc, CvssScore desc`);
+      lines.push(`    | order by DeviceId asc, SevRank asc, CveId desc`);
       lines.push(`    | summarize`);
       lines.push(`        TopCves = make_set(strcat(CveId, " [", VulnerabilitySeverityLevel, " ", SoftwareName, "]"), 15),`);
       lines.push(`        TotalCritHighCves = countif(VulnerabilitySeverityLevel in~ ("Critical", "High"))`);
@@ -373,11 +374,11 @@
     if (includeTopCves) lines.push(`| extend TotalCritHighCves = coalesce(TotalCritHighCves, 0)`);
     if (includeNetwork) {
       lines.push(`| extend PublicInboundHits = coalesce(PublicInboundHits, 0),`);
-      lines.push(`         IsExposed = (IsInternetFacing == true or coalesce(PublicInboundHits, 0) > 0),`);
-      lines.push(`         InternetExposure = case(coalesce(PublicInboundHits, 0) > 0, strcat("Yes (NAT/Inbound public traffic: ", PublicInboundHits, ")"), IsInternetFacing == true, "Yes (Defender)", isnull(IsInternetFacing), "Unknown", "No")`);
+      lines.push(`         IsExposed = (coalesce(IsInternetFacing, false) == true or coalesce(PublicInboundHits, 0) > 0),`);
+      lines.push(`         InternetExposure = case(coalesce(PublicInboundHits, 0) > 0, strcat("Yes (NAT/Inbound public traffic: ", PublicInboundHits, ")"), coalesce(IsInternetFacing, false) == true, "Yes (Defender)", isnull(IsInternetFacing), "Unknown", "No")`);
     } else {
-      lines.push(`| extend IsExposed = (IsInternetFacing == true),`);
-      lines.push(`         InternetExposure = case(IsInternetFacing == true, "Yes", isnull(IsInternetFacing), "Unknown", "No")`);
+      lines.push(`| extend IsExposed = (coalesce(IsInternetFacing, false) == true),`);
+      lines.push(`         InternetExposure = case(coalesce(IsInternetFacing, false) == true, "Yes", isnull(IsInternetFacing), "Unknown", "No")`);
     }
 
     lines.push(`| extend TriagePriority = case(`);
