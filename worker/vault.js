@@ -24,7 +24,85 @@ import {
 
 export const MAX_VAULT_BYTES = 32 * 1024; // 32 KB
 export const VAULT_TTL_SECONDS = 90 * 24 * 60 * 60; // 90 days (7,776,000s)
+export const TTL_REFRESH_THRESHOLD_MS = 7 * 24 * 60 * 60 * 1000; // Refresh TTL on GET once >=7d since last touch
+const RECENT_VAULT_TTL_MS = 90 * 1000; // Cover Cloudflare KV eventual consistency window
+const MAX_RECENT_VAULTS = 256;
 const VAULT_KV_PREFIX = "vault:";
+
+// Bounded in-isolate coherence cache so immediate GET/PUT/DELETE after write see monotonic state
+// despite Cloudflare KV eventual consistency across edge reads.
+const recentVaults = new Map();
+
+export function resetVaultCoherenceCache() {
+  recentVaults.clear();
+}
+
+function getRecentVault(vaultId, now = Date.now()) {
+  const entry = recentVaults.get(vaultId);
+  if (!entry) return null;
+  if (now >= entry.expiresAt) {
+    recentVaults.delete(vaultId);
+    return null;
+  }
+  // Refresh LRU position
+  recentVaults.delete(vaultId);
+  recentVaults.set(vaultId, entry);
+  return entry;
+}
+
+function setRecentVault(vaultId, entry) {
+  if (recentVaults.has(vaultId)) {
+    recentVaults.delete(vaultId);
+  } else if (recentVaults.size >= MAX_RECENT_VAULTS) {
+    const oldestKey = recentVaults.keys().next().value;
+    if (oldestKey !== undefined) recentVaults.delete(oldestKey);
+  }
+  recentVaults.set(vaultId, entry);
+}
+
+async function readVaultRecord(kv, vaultId, now = Date.now()) {
+  const kvKey = `${VAULT_KV_PREFIX}${vaultId}`;
+  const raw = await kv.get(kvKey);
+  let kvRec = null;
+  if (raw) {
+    try {
+      kvRec = JSON.parse(raw);
+    } catch {
+      return { record: null, corrupted: true, source: "kv" };
+    }
+  }
+
+  const recent = getRecentVault(vaultId, now);
+  if (recent && recent.deleted) {
+    if (!kvRec || kvRec.version <= recent.deletedVersion) {
+      return { record: null, corrupted: false, source: "coherence" };
+    }
+  } else if (recent && !recent.deleted && recent.record) {
+    if (!kvRec || kvRec.version < recent.record.version) {
+      return { record: recent.record, corrupted: false, source: "coherence" };
+    }
+  }
+
+  return { record: kvRec, corrupted: false, source: "kv" };
+}
+
+async function maybeRefreshReadTtl(kv, kvKey, vaultId, record, now = Date.now()) {
+  if (!record || typeof record !== "object") return;
+  const lastActivityMs = Date.parse(record.lastTouchedAt || record.updatedAt || "");
+  if (!Number.isFinite(lastActivityMs) || (now - lastActivityMs) < TTL_REFRESH_THRESHOLD_MS) {
+    return;
+  }
+  const touched = {
+    ...record,
+    lastTouchedAt: new Date(now).toISOString()
+  };
+  try {
+    await kv.put(kvKey, JSON.stringify(touched), { expirationTtl: VAULT_TTL_SECONDS });
+    setRecentVault(vaultId, { record: touched, deleted: false, expiresAt: now + RECENT_VAULT_TTL_MS });
+  } catch {
+    // Best-effort TTL keepalive; never fail a read
+  }
+}
 
 function isValidIvBase64Url(iv) {
   if (typeof iv !== "string" || !B64URL_RE.test(iv)) return false;
@@ -81,17 +159,16 @@ export async function handleVaultRequest(request, url, vaultId, env = {}) {
       );
     }
 
-    const raw = await kv.get(kvKey);
-    if (!raw) {
+    const now = Date.now();
+    const { record, corrupted } = await readVaultRecord(kv, vaultId, now);
+    if (corrupted) {
+      return jsonResponse(request, { error: "Vault record corrupted" }, 500, "no-store", {}, env);
+    }
+    if (!record) {
       return jsonResponse(request, { error: "Vault not found" }, 404, "no-store", {}, env);
     }
 
-    let record;
-    try {
-      record = JSON.parse(raw);
-    } catch {
-      return jsonResponse(request, { error: "Vault record corrupted" }, 500, "no-store", {}, env);
-    }
+    await maybeRefreshReadTtl(kv, kvKey, vaultId, record, now);
 
     const etag = record.etag || (await computeVaultEtag(record.version, record.iv, record.ciphertext));
     const inm = normalizeIfNoneMatch(request.headers.get("If-None-Match"));
@@ -126,8 +203,8 @@ export async function handleVaultRequest(request, url, vaultId, env = {}) {
 
   // PUT /api/vault/:id
   if (request.method === "PUT") {
-    const ipLimit = checkRateLimit(`vault-write-ip:${clientIp}`, 20, 60000);
-    const idLimit = checkRateLimit(`vault-write-id:${vaultId}`, 30, 60000);
+    const ipLimit = checkRateLimit(`vault-write-ip:${clientIp}`, 30, 60000);
+    const idLimit = checkRateLimit(`vault-write-id:${vaultId}`, 45, 60000);
     if (!ipLimit.allowed || !idLimit.allowed) {
       const retryAfter = Math.max(ipLimit.retryAfter, idLimit.retryAfter, 1);
       return jsonResponse(
@@ -184,17 +261,14 @@ export async function handleVaultRequest(request, url, vaultId, env = {}) {
     }
 
     const incomingHash = await sha256Hex(writeToken);
-    const existingRaw = await kv.get(kvKey);
+    const now = Date.now();
+    const { record: existing, corrupted } = await readVaultRecord(kv, vaultId, now);
+    if (corrupted) {
+      return jsonResponse(request, { error: "Vault record corrupted" }, 500, "no-store", {}, env);
+    }
     let nextVersion = 1;
 
-    if (existingRaw) {
-      let existing;
-      try {
-        existing = JSON.parse(existingRaw);
-      } catch {
-        return jsonResponse(request, { error: "Vault record corrupted" }, 500, "no-store", {}, env);
-      }
-
+    if (existing) {
       if (!timingSafeEqualHex(incomingHash, existing.writeTokenHash)) {
         return jsonResponse(request, { error: "Forbidden: invalid write token" }, 403, "no-store", {}, env);
       }
@@ -230,7 +304,7 @@ export async function handleVaultRequest(request, url, vaultId, env = {}) {
       );
     }
 
-    const updatedAt = new Date().toISOString();
+    const updatedAt = new Date(now).toISOString();
     const etag = await computeVaultEtag(nextVersion, iv, ciphertext);
     const stored = {
       version: nextVersion,
@@ -242,6 +316,7 @@ export async function handleVaultRequest(request, url, vaultId, env = {}) {
     };
 
     await kv.put(kvKey, JSON.stringify(stored), { expirationTtl: VAULT_TTL_SECONDS });
+    setRecentVault(vaultId, { record: stored, deleted: false, expiresAt: now + RECENT_VAULT_TTL_MS });
 
     return jsonResponse(
       request,
@@ -255,7 +330,7 @@ export async function handleVaultRequest(request, url, vaultId, env = {}) {
 
   // DELETE /api/vault/:id
   if (request.method === "DELETE") {
-    const ipLimit = checkRateLimit(`vault-write-ip:${clientIp}`, 20, 60000);
+    const ipLimit = checkRateLimit(`vault-write-ip:${clientIp}`, 30, 60000);
     if (!ipLimit.allowed) {
       return jsonResponse(
         request,
@@ -272,18 +347,22 @@ export async function handleVaultRequest(request, url, vaultId, env = {}) {
       return jsonResponse(request, { error: "Missing or invalid X-Vault-Write-Token" }, 401, "no-store", {}, env);
     }
 
-    const existingRaw = await kv.get(kvKey);
-    if (!existingRaw) {
+    const now = Date.now();
+    const { record: existing, corrupted } = await readVaultRecord(kv, vaultId, now);
+    if (corrupted) {
+      return jsonResponse(request, { error: "Vault record corrupted" }, 500, "no-store", {}, env);
+    }
+    if (!existing) {
       return jsonResponse(request, { error: "Vault not found" }, 404, "no-store", {}, env);
     }
 
-    const existing = JSON.parse(existingRaw);
     const incomingHash = await sha256Hex(writeToken);
     if (!timingSafeEqualHex(incomingHash, existing.writeTokenHash)) {
       return jsonResponse(request, { error: "Forbidden: invalid write token" }, 403, "no-store", {}, env);
     }
 
     await kv.delete(kvKey);
+    setRecentVault(vaultId, { record: null, deleted: true, deletedVersion: existing.version, expiresAt: now + RECENT_VAULT_TTL_MS });
     return jsonResponse(request, { deleted: true }, 200, "no-store", {}, env);
   }
 

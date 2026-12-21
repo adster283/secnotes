@@ -265,11 +265,13 @@
           <div style="display:flex; gap:0.45rem; flex-wrap:wrap; margin-bottom:0.5rem;">
             <button type="button" id="vault-create-btn" class="btn-solid" style="padding:0.3rem 0.68rem; font-size:0.75rem;">+ Create Team Vault</button>
             <button type="button" id="vault-sync-now-btn" class="btn-outline is-hidden" style="padding:0.3rem 0.65rem; font-size:0.75rem;">↻ Sync Now</button>
+            <button type="button" id="vault-reupload-btn" class="btn-solid is-hidden" style="padding:0.3rem 0.65rem; font-size:0.75rem;">↑ Re-upload Local Rules</button>
             <button type="button" id="vault-copy-rw-btn" class="btn-outline is-hidden" style="padding:0.3rem 0.65rem; font-size:0.75rem;">🔑 Copy Team Key</button>
             <button type="button" id="vault-copy-ro-btn" class="btn-outline is-hidden" style="padding:0.3rem 0.65rem; font-size:0.75rem;">📺 Copy TV Link</button>
             <button type="button" id="vault-rotate-btn" class="btn-outline is-hidden" style="padding:0.3rem 0.65rem; font-size:0.75rem;" title="Generate a new Team Key & delete old vault (offboard analyst)">🔄 Rotate Key</button>
             <button type="button" id="vault-disconnect-btn" class="btn-outline is-hidden" style="padding:0.3rem 0.65rem; font-size:0.75rem;">Disconnect</button>
           </div>
+          <div id="vault-ro-notice" class="privacy-banner is-hidden" style="font-size:0.74rem; padding:0.42rem 0.65rem; margin:0 0 0.5rem 0;">Read-Only TV Mode: rules pull automatically from the team vault and cannot be edited here.</div>
           <div style="display:flex; gap:0.45rem; flex-wrap:wrap; align-items:center;">
             <input type="password" id="vault-key-input" class="tool-input mono" style="flex:1; min-width:190px; padding:0.3rem 0.55rem; font-size:0.75rem;" placeholder="Paste sn2-rw-... or sn2-ro-... key to join" autocomplete="off">
             <button type="button" id="vault-join-btn" class="btn-outline" style="padding:0.3rem 0.68rem; font-size:0.75rem;">Join</button>

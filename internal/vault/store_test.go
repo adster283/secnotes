@@ -199,3 +199,46 @@ func TestVault90DayExpirationAndConcurrentPuts(t *testing.T) {
 		t.Fatalf("expected 1x200 and 5x409, got ok=%d conflict=%d", okCount, conflictCount)
 	}
 }
+
+func TestVaultReadActivityRefreshesTTL(t *testing.T) {
+	dir := t.TempDir()
+	s, err := NewStore(dir, security.NewRateLimiter(), nil, false)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	cur := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return cur }
+
+	vid := testHex("9")
+	tok := testHex("8")
+	body := `{"expectedVersion":0,"iv":"AAAAAAAAAAAAAAAA","ciphertext":"` + strings.Repeat("Q", 32) + `"}`
+	if res := doVault(s, http.MethodPut, vid, tok, "", body); res.Code != http.StatusOK {
+		t.Fatalf("create failed: %d", res.Code)
+	}
+
+	// Day 45: active GET touches LastTouchedAt (>=7d threshold) without exposing it in JSON
+	cur = cur.Add(45 * 24 * time.Hour)
+	r45 := doVault(s, http.MethodGet, vid, "", "", "")
+	if r45.Code != http.StatusOK {
+		t.Fatalf("expected 200 on day 45, got %d", r45.Code)
+	}
+	if strings.Contains(r45.Body.String(), "lastTouchedAt") {
+		t.Fatal("GET response must never expose lastTouchedAt")
+	}
+
+	// Day 100 (55 days after touch, >90 days after PUT): still alive and not swept!
+	cur = cur.Add(55 * 24 * time.Hour)
+	if removed := s.SweepExpired(); removed != 0 {
+		t.Fatalf("expected 0 expired on day 100 after day-45 GET, got %d", removed)
+	}
+	r100 := doVault(s, http.MethodGet, vid, "", "", "")
+	if r100.Code != http.StatusOK {
+		t.Fatalf("expected 200 on day 100, got %d", r100.Code)
+	}
+
+	// Advance 91 days without any GET/PUT -> now expires
+	cur = cur.Add(91 * 24 * time.Hour)
+	if removed := s.SweepExpired(); removed != 1 {
+		t.Fatalf("expected 1 expired after 91 days of silence, got %d", removed)
+	}
+}

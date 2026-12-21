@@ -155,8 +155,8 @@ Certificate Transparency (`crt.sh`), HTTPS security headers probe (strictly publ
 
 ### Server Constraints
 - Max request body: **32,768 bytes (32 KB)** → `413 Payload Too Large`
-- Inactivity TTL: **90 days (`7,776,000s`)**, refreshed on every successful `PUT`
-- Rate limits: writes `20/min` per IP & `30/min` per `vaultId`; reads `90/min` per IP
+- Inactivity TTL: **90 days (`7,776,000s`)**, refreshed on every successful `PUT` and automatically on `GET` once a vault is ≥7 days since its last write or read-touch
+- Rate limits: writes `30/min` per IP & `45/min` per `vaultId`; reads `90/min` per IP
 - `Cache-Control: no-store` on all vault responses
 
 ### `GET /api/vault/:id`

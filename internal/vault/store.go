@@ -19,8 +19,10 @@ import (
 const (
 	// MaxVaultBytes enforces the 32 KB envelope cap (HTTP 413 Payload Too Large).
 	MaxVaultBytes = 32 * 1024
-	// VaultTTL expires inactive vaults after 90 days (7,776,000s), refreshed on PUT.
+	// VaultTTL expires inactive vaults after 90 days (7,776,000s), refreshed on PUT and active GET (>=7d).
 	VaultTTL = 90 * 24 * time.Hour
+	// TTLRefreshThreshold controls how often GET refreshes LastTouchedAt on disk.
+	TTLRefreshThreshold = 7 * 24 * time.Hour
 )
 
 type storedRecord struct {
@@ -29,6 +31,7 @@ type storedRecord struct {
 	IV             string `json:"iv"`
 	Ciphertext     string `json:"ciphertext"`
 	UpdatedAt      string `json:"updatedAt"`
+	LastTouchedAt  string `json:"lastTouchedAt,omitempty"`
 	WriteTokenHash string `json:"writeTokenHash"`
 }
 
@@ -99,6 +102,13 @@ func (s *Store) handleGet(w http.ResponseWriter, r *http.Request, vaultID, clien
 
 	s.mu.Lock()
 	rec, found, err := s.readRecordLocked(vaultID)
+	if err == nil && found {
+		now := s.now()
+		if ts, ok := lastActivityTime(rec); ok && now.Sub(ts) >= TTLRefreshThreshold {
+			rec.LastTouchedAt = now.UTC().Format("2006-01-02T15:04:05.000Z")
+			_ = s.writeRecordLocked(vaultID, rec)
+		}
+	}
 	s.mu.Unlock()
 	if err != nil {
 		security.WriteJSON(w, r, http.StatusInternalServerError, map[string]any{"error": "Vault record corrupted"}, "no-store", nil, s.allowedOrigins, s.trustProxy)
@@ -120,7 +130,7 @@ func (s *Store) handleGet(w http.ResponseWriter, r *http.Request, vaultID, clien
 		return
 	}
 
-	// Never expose writeTokenHash.
+	// Never expose writeTokenHash or lastTouchedAt.
 	security.WriteJSON(w, r, http.StatusOK, map[string]any{
 		"version":    rec.Version,
 		"etag":       etag,
@@ -131,8 +141,8 @@ func (s *Store) handleGet(w http.ResponseWriter, r *http.Request, vaultID, clien
 }
 
 func (s *Store) handlePut(w http.ResponseWriter, r *http.Request, vaultID, clientIP string) {
-	ipOK, ipRetry := s.limiter.Allow("vault-write-ip:"+clientIP, 20, time.Minute)
-	idOK, idRetry := s.limiter.Allow("vault-write-id:"+vaultID, 30, time.Minute)
+	ipOK, ipRetry := s.limiter.Allow("vault-write-ip:"+clientIP, 30, time.Minute)
+	idOK, idRetry := s.limiter.Allow("vault-write-id:"+vaultID, 45, time.Minute)
 	if !ipOK || !idOK {
 		retry := max(ipRetry, idRetry, 1)
 		security.WriteJSON(w, r, http.StatusTooManyRequests, map[string]any{"error": "Vault write rate limit exceeded", "retryAfter": retry}, "no-store", map[string]string{"Retry-After": security.RetryAfterHeader(retry)}, s.allowedOrigins, s.trustProxy)
@@ -244,7 +254,7 @@ func (s *Store) handlePut(w http.ResponseWriter, r *http.Request, vaultID, clien
 }
 
 func (s *Store) handleDelete(w http.ResponseWriter, r *http.Request, vaultID, clientIP string) {
-	ipOK, retry := s.limiter.Allow("vault-write-ip:"+clientIP, 20, time.Minute)
+	ipOK, retry := s.limiter.Allow("vault-write-ip:"+clientIP, 30, time.Minute)
 	if !ipOK {
 		security.WriteJSON(w, r, http.StatusTooManyRequests, map[string]any{"error": "Vault write rate limit exceeded", "retryAfter": retry}, "no-store", map[string]string{"Retry-After": security.RetryAfterHeader(retry)}, s.allowedOrigins, s.trustProxy)
 		return
@@ -320,7 +330,7 @@ func (s *Store) SweepExpired() int {
 		if err := json.Unmarshal(data, &rec); err != nil {
 			continue
 		}
-		if ts, ok := parseUpdatedAt(rec.UpdatedAt); ok {
+		if ts, ok := lastActivityTime(rec); ok {
 			if !ts.After(cutoff) {
 				if os.Remove(p) == nil {
 					removed++
@@ -378,7 +388,7 @@ func (s *Store) readRecordLocked(vaultID string) (storedRecord, bool, error) {
 	if err := json.Unmarshal(data, &rec); err != nil {
 		return storedRecord{}, false, err
 	}
-	if ts, ok := parseUpdatedAt(rec.UpdatedAt); ok && !ts.After(s.now().Add(-VaultTTL)) {
+	if ts, ok := lastActivityTime(rec); ok && !ts.After(s.now().Add(-VaultTTL)) {
 		_ = os.Remove(p)
 		return storedRecord{}, false, nil
 	}
@@ -447,6 +457,21 @@ func normalizeIfNoneMatch(headerVal string) string {
 func computeVaultETag(version int, iv, ciphertext string) string {
 	h := security.SHA256Hex(fmt.Sprintf("v1:%d:%s:%s", version, iv, ciphertext))
 	return h[:32]
+}
+
+func lastActivityTime(rec storedRecord) (time.Time, bool) {
+	ut, uok := parseUpdatedAt(rec.UpdatedAt)
+	lt, lok := parseUpdatedAt(rec.LastTouchedAt)
+	if uok && lok {
+		if lt.After(ut) {
+			return lt, true
+		}
+		return ut, true
+	}
+	if lok {
+		return lt, true
+	}
+	return ut, uok
 }
 
 func parseUpdatedAt(raw string) (time.Time, bool) {

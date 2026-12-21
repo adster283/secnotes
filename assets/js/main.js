@@ -732,6 +732,15 @@
       );
     }
   };
+  const saveAllSilenceBuckets = (packs, vendors, products, cves) => {
+    saveLocalObj(SILENCE_PACKS_KEY, packs, false);
+    saveLocalObj(HIDDEN_VENDORS_KEY, vendors, false);
+    saveLocalObj(HIDDEN_PRODUCTS_KEY, products, false);
+    saveLocalObj(VERIFIED_CVES_KEY, cves, false);
+    if (window.SecVaultSync && typeof window.SecVaultSync.syncLegacySnapshotToLww === "function") {
+      window.SecVaultSync.syncLegacySnapshotToLww(packs, vendors, products, cves);
+    }
+  };
   const getVerifiedCves = () => readLocalObj(VERIFIED_CVES_KEY);
   const saveVerifiedCves = (m) => saveLocalObj(VERIFIED_CVES_KEY, m);
   const getHiddenVendors = () => readLocalObj(HIDDEN_VENDORS_KEY);
@@ -2769,10 +2778,7 @@
     const vRestoreAll = document.getElementById("verified-restore-all");
     if (vRestoreAll) {
       vRestoreAll.addEventListener("click", () => {
-        saveSilencePacks({});
-        saveVerifiedCves({});
-        saveHiddenVendors({});
-        saveHiddenProducts({});
+        saveAllSilenceBuckets({}, {}, {}, {});
         refreshAllSuppressions();
       });
     }
@@ -2880,10 +2886,7 @@
         });
       }
 
-      saveSilencePacks(nextPk);
-      saveHiddenVendors(nextV);
-      saveHiddenProducts(nextP);
-      saveVerifiedCves(nextC);
+      saveAllSilenceBuckets(nextPk, nextV, nextP, nextC);
       refreshAllSuppressions();
       return { ok: true, count: importedCount };
     };
@@ -3509,8 +3512,10 @@
   // 23. Zero-Knowledge E2EE Team Sync UI Controls inside Silence Studio
   const vaultBadge = document.getElementById("vault-status-badge");
   const vaultMsg = document.getElementById("vault-sync-msg");
+  const vaultRoNotice = document.getElementById("vault-ro-notice");
   const vaultCreateBtn = document.getElementById("vault-create-btn");
   const vaultSyncNowBtn = document.getElementById("vault-sync-now-btn");
+  const vaultReuploadBtn = document.getElementById("vault-reupload-btn");
   const vaultCopyRwBtn = document.getElementById("vault-copy-rw-btn");
   const vaultCopyRoBtn = document.getElementById("vault-copy-ro-btn");
   const vaultRotateBtn = document.getElementById("vault-rotate-btn");
@@ -3524,29 +3529,55 @@
     vaultMsg.style.color = isErr ? "var(--danger)" : "var(--text-muted)";
   };
 
+  const formatSizeKb = (bytes) => (bytes > 0 ? `${(bytes / 1024).toFixed(1)} / 32 KB` : "");
+
   const renderVaultUi = (st) => {
     const vs = window.SecVaultSync;
     const status = st || (vs ? vs.getStatus() : { connected: false, mode: "local", version: 0 });
+    const sizeTxt = formatSizeKb(status.lastSizeBytes || 0);
     if (vaultBadge) {
       if (!status.connected) {
         vaultBadge.textContent = "Local Only";
         vaultBadge.className = "badge badge-muted";
+      } else if (status.syncing) {
+        vaultBadge.textContent = `Syncing… v${status.version}`;
+        vaultBadge.className = "badge badge-cyan";
+      } else if (status.vaultMissing || status.lastError) {
+        vaultBadge.textContent = `Sync issue · v${status.version}`;
+        vaultBadge.className = "badge badge-danger";
       } else if (status.mode === "ro") {
         vaultBadge.textContent = `Read-Only TV · v${status.version}`;
         vaultBadge.className = "badge badge-cyan";
+      } else if (status.dirty) {
+        vaultBadge.textContent = `Pending sync · v${status.version}`;
+        vaultBadge.className = "badge badge-warn";
       } else {
-        vaultBadge.textContent = status.syncing ? "Syncing…" : `Synced · v${status.version}`;
-        vaultBadge.className = status.lastError ? "badge badge-warn" : "badge badge-accent";
+        vaultBadge.textContent = `Synced · v${status.version}${sizeTxt ? ` (${sizeTxt})` : ""}`;
+        vaultBadge.className = "badge badge-accent";
+      }
+    }
+    if (vaultRoNotice) {
+      const showRo = Boolean(status.connected && status.mode === "ro");
+      vaultRoNotice.classList.toggle("is-hidden", !showRo);
+      if (showRo) {
+        vaultRoNotice.textContent = status.readOnlyWarning
+          ? "⚠ Local edits are NOT pushed in Read-Only TV Mode — paste your sn2-rw-... Team Sync Key to edit shared rules."
+          : "Read-Only TV Mode: rules pull automatically from the team vault and cannot be edited here.";
       }
     }
     const show = (btn, cond) => { if (btn) btn.classList.toggle("is-hidden", !cond); };
     show(vaultCreateBtn, !status.connected);
     show(vaultSyncNowBtn, status.connected);
+    show(vaultReuploadBtn, status.connected && status.mode === "rw" && Boolean(status.vaultMissing));
     show(vaultCopyRwBtn, status.connected && status.mode === "rw");
     show(vaultCopyRoBtn, status.connected);
     show(vaultRotateBtn, status.connected && status.mode === "rw");
     show(vaultDisconnectBtn, status.connected);
-    if (status.lastError) setVaultMsg(status.lastError, true);
+    if (status.lastError) {
+      setVaultMsg(status.lastError, true);
+    } else if (status.connected && status.mode === "rw" && status.dirty && !status.syncing) {
+      setVaultMsg("Local changes queued — syncing automatically…", false);
+    }
   };
 
   window.addEventListener("secnotes:vault-status", (e) => renderVaultUi(e && e.detail));
@@ -3597,9 +3628,21 @@
   if (vaultSyncNowBtn) {
     vaultSyncNowBtn.addEventListener("click", async () => {
       if (!window.SecVaultSync) return;
-      setVaultMsg("Checking vault for updates…");
-      const res = await window.SecVaultSync.pullVault({ force: false });
+      setVaultMsg("Syncing vault…");
+      const res = typeof window.SecVaultSync.syncNow === "function"
+        ? await window.SecVaultSync.syncNow()
+        : await window.SecVaultSync.pullVault({ force: true });
       setVaultMsg(res.notModified ? "✓ Already up to date (304 Not Modified)." : res.ok ? "✓ Vault synced." : (res.error || "Sync failed."), !res.ok);
+      renderVaultUi();
+    });
+  }
+
+  if (vaultReuploadBtn) {
+    vaultReuploadBtn.addEventListener("click", async () => {
+      if (!window.SecVaultSync || typeof window.SecVaultSync.reuploadLocalState !== "function") return;
+      setVaultMsg("Re-uploading local rules to vault…");
+      const res = await window.SecVaultSync.reuploadLocalState();
+      setVaultMsg(res.ok ? "✓ Local rules re-uploaded to vault!" : (res.error || "Re-upload failed."), !res.ok);
       renderVaultUi();
     });
   }

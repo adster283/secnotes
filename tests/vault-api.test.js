@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import "../assets/js/vault-crypto.js";
 import worker from "../worker/index.js";
 import { resetRateLimits, sha256Hex } from "../worker/security.js";
-import { VAULT_TTL_SECONDS } from "../worker/vault.js";
+import { VAULT_TTL_SECONDS, resetVaultCoherenceCache } from "../worker/vault.js";
 import { createMockKv, installMockCaches } from "./helpers.js";
 
 const C = globalThis.SecVaultCrypto;
@@ -14,6 +14,7 @@ describe("Zero-Knowledge E2EE Vault API (/api/vault/:id)", () => {
 
   beforeEach(() => {
     resetRateLimits();
+    resetVaultCoherenceCache();
     installMockCaches();
     kv = createMockKv();
     env = { SECNOTES_KV: kv };
@@ -227,5 +228,112 @@ describe("Zero-Knowledge E2EE Vault API (/api/vault/:id)", () => {
 
     const checkOld = await worker.fetch(new Request(`${BASE}/api/vault/${oldMat.vaultId}`), env);
     expect(checkOld.status).toBe(404);
+  });
+
+  it("maintains in-isolate coherence against stale KV reads after PUT and DELETE", async () => {
+    const mat = await C.deriveTeamKeyMaterial(C.generateTeamSyncKey());
+    const v1 = await C.encryptVaultState(C.createEmptyVaultState(), mat.encKey, mat.vaultId, 1);
+    const v2 = await C.encryptVaultState(
+      { v: 1, packs: { "soho-routers": { hidden: true, updatedAt: 2000 } }, vendors: {}, products: {}, cves: {} },
+      mat.encKey,
+      mat.vaultId,
+      2
+    );
+
+    // Create v1 and snapshot raw v1 value
+    const r1 = await worker.fetch(
+      new Request(`${BASE}/api/vault/${mat.vaultId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", "X-Vault-Write-Token": mat.writeToken },
+        body: JSON.stringify({ expectedVersion: 0, iv: v1.iv, ciphertext: v1.ciphertext })
+      }),
+      env
+    );
+    expect(r1.status).toBe(200);
+    const staleV1Raw = await kv.get(`vault:${mat.vaultId}`);
+
+    // Update to v2
+    const r2 = await worker.fetch(
+      new Request(`${BASE}/api/vault/${mat.vaultId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", "X-Vault-Write-Token": mat.writeToken },
+        body: JSON.stringify({ expectedVersion: 1, iv: v2.iv, ciphertext: v2.ciphertext })
+      }),
+      env
+    );
+    expect(r2.status).toBe(200);
+
+    // Simulate Cloudflare KV returning stale v1 on edge read
+    await kv.put(`vault:${mat.vaultId}`, staleV1Raw);
+
+    const g = await worker.fetch(new Request(`${BASE}/api/vault/${mat.vaultId}`), env);
+    expect(g.status).toBe(200);
+    expect((await g.json()).version).toBe(2);
+
+    // DELETE succeeds even when KV still serves stale v1
+    const d = await worker.fetch(
+      new Request(`${BASE}/api/vault/${mat.vaultId}`, {
+        method: "DELETE",
+        headers: { "X-Vault-Write-Token": mat.writeToken }
+      }),
+      env
+    );
+    expect(d.status).toBe(200);
+
+    // Simulate KV returning stale v1 after delete -> must still be 404
+    await kv.put(`vault:${mat.vaultId}`, staleV1Raw);
+    const afterDel = await worker.fetch(new Request(`${BASE}/api/vault/${mat.vaultId}`), env);
+    expect(afterDel.status).toBe(404);
+  });
+
+  it("refreshes 90-day TTL on GET only once >=7 days old and handles corrupted JSON cleanly on DELETE", async () => {
+    const mat = await C.deriveTeamKeyMaterial(C.generateTeamSyncKey());
+    const enc = await C.encryptVaultState(C.createEmptyVaultState(), mat.encKey, mat.vaultId, 1);
+
+    const r1 = await worker.fetch(
+      new Request(`${BASE}/api/vault/${mat.vaultId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", "X-Vault-Write-Token": mat.writeToken },
+        body: JSON.stringify({ expectedVersion: 0, iv: enc.iv, ciphertext: enc.ciphertext })
+      }),
+      env
+    );
+    expect(r1.status).toBe(200);
+    const body1 = await r1.json();
+    expect(kv.puts.length).toBe(1);
+
+    // Immediate GET must NOT trigger an extra kv.put
+    const gFresh = await worker.fetch(new Request(`${BASE}/api/vault/${mat.vaultId}`), env);
+    expect(gFresh.status).toBe(200);
+    expect(kv.puts.length).toBe(1);
+
+    // Age record by 8 days
+    const stored = JSON.parse(await kv.get(`vault:${mat.vaultId}`));
+    stored.updatedAt = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString();
+    resetVaultCoherenceCache();
+    await kv.put(`vault:${mat.vaultId}`, JSON.stringify(stored));
+    const putsBeforeAgedGet = kv.puts.length;
+
+    const gAged = await worker.fetch(new Request(`${BASE}/api/vault/${mat.vaultId}`), env);
+    expect(gAged.status).toBe(200);
+    const agedBody = await gAged.json();
+    expect(agedBody.version).toBe(body1.version);
+    expect(agedBody.etag).toBe(body1.etag);
+    expect(agedBody.lastTouchedAt).toBeUndefined();
+    expect(agedBody.writeTokenHash).toBeUndefined();
+    expect(kv.puts.length).toBe(putsBeforeAgedGet + 1);
+    expect(kv.puts[kv.puts.length - 1].options.expirationTtl).toBe(VAULT_TTL_SECONDS);
+
+    // Corrupted JSON on DELETE returns clean 500
+    resetVaultCoherenceCache();
+    await kv.put(`vault:${mat.vaultId}`, "{not-json");
+    const dBad = await worker.fetch(
+      new Request(`${BASE}/api/vault/${mat.vaultId}`, {
+        method: "DELETE",
+        headers: { "X-Vault-Write-Token": mat.writeToken }
+      }),
+      env
+    );
+    expect(dBad.status).toBe(500);
   });
 });

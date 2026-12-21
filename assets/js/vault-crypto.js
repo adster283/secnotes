@@ -189,6 +189,10 @@
       ? Number(entry.updatedAt)
       : (typeof entry.at === "string" && !Number.isNaN(Date.parse(entry.at)) ? Date.parse(entry.at) : 0);
     const hidden = Boolean(entry.hidden);
+    if (!hidden) {
+      // Strip optional metadata from tombstones to minimize encrypted payload size.
+      return { hidden: false, updatedAt };
+    }
     const out = { hidden, updatedAt };
     if (typeof entry.label === "string" && entry.label) out.label = entry.label.slice(0, 120);
     if (typeof entry.reason === "string" && entry.reason) out.reason = entry.reason.slice(0, 140);
@@ -258,6 +262,128 @@
     };
   }
 
+  const BUCKET_NAMES = ["packs", "vendors", "products", "cves"];
+
+  function stripTombstones(state) {
+    const norm = normalizeVaultState(state);
+    const out = createEmptyVaultState();
+    for (const bucket of BUCKET_NAMES) {
+      for (const [k, entry] of Object.entries(norm[bucket])) {
+        if (entry && entry.hidden) {
+          out[bucket][k] = { ...entry };
+        }
+      }
+    }
+    return out;
+  }
+
+  function estimateStateBytes(state) {
+    return new TextEncoder().encode(JSON.stringify(normalizeVaultState(state))).byteLength;
+  }
+
+  function statesEqual(a, b) {
+    const na = normalizeVaultState(a);
+    const nb = normalizeVaultState(b);
+    for (const bucket of BUCKET_NAMES) {
+      const ba = na[bucket];
+      const bb = nb[bucket];
+      const ka = Object.keys(ba);
+      const kb = Object.keys(bb);
+      if (ka.length !== kb.length) return false;
+      for (const k of ka) {
+        if (!Object.prototype.hasOwnProperty.call(bb, k)) return false;
+        const ea = ba[k];
+        const eb = bb[k];
+        if (
+          ea.hidden !== eb.hidden ||
+          ea.updatedAt !== eb.updatedAt ||
+          (ea.label || "") !== (eb.label || "") ||
+          (ea.reason || "") !== (eb.reason || "") ||
+          (ea.title || "") !== (eb.title || "") ||
+          (ea.vendor || "") !== (eb.vendor || "")
+        ) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  function compactVaultState(state, opts = {}) {
+    const maxPlaintextBytes = Number.isFinite(opts.maxPlaintextBytes) ? opts.maxPlaintextBytes : 20000;
+    const tombstoneMaxAgeMs = Number.isFinite(opts.tombstoneMaxAgeMs) ? opts.tombstoneMaxAgeMs : 30 * 24 * 60 * 60 * 1000;
+    const now = Number.isFinite(opts.now) ? opts.now : Date.now();
+
+    const cur = normalizeVaultState(state);
+    let prunedTombstones = 0;
+    let droppedCves = 0;
+    let compacted = false;
+
+    // Pass 1: prune expired tombstones (> tombstoneMaxAgeMs)
+    for (const bucket of BUCKET_NAMES) {
+      for (const [k, entry] of Object.entries(cur[bucket])) {
+        if (!entry.hidden && entry.updatedAt > 0 && (now - entry.updatedAt) > tombstoneMaxAgeMs) {
+          delete cur[bucket][k];
+          prunedTombstones += 1;
+        }
+      }
+    }
+
+    let bytes = estimateStateBytes(cur);
+    if (bytes <= maxPlaintextBytes) {
+      return { state: cur, bytes, compacted: false, droppedCves, prunedTombstones };
+    }
+
+    compacted = true;
+
+    // Pass 2: evict remaining tombstones oldest-first until within budget
+    const tombstones = [];
+    for (const bucket of BUCKET_NAMES) {
+      for (const [k, entry] of Object.entries(cur[bucket])) {
+        if (!entry.hidden) {
+          tombstones.push({ bucket, key: k, updatedAt: entry.updatedAt || 0 });
+        }
+      }
+    }
+    tombstones.sort((a, b) => a.updatedAt - b.updatedAt);
+    for (const t of tombstones) {
+      if (bytes <= maxPlaintextBytes) break;
+      delete cur[t.bucket][t.key];
+      prunedTombstones += 1;
+      bytes = estimateStateBytes(cur);
+    }
+
+    // Pass 3: trim optional descriptive metadata while preserving hidden:true + updatedAt
+    if (bytes > maxPlaintextBytes) {
+      for (const entry of Object.values(cur.cves)) {
+        delete entry.title;
+        delete entry.reason;
+      }
+      for (const entry of Object.values(cur.vendors)) {
+        delete entry.reason;
+      }
+      for (const entry of Object.values(cur.products)) {
+        delete entry.reason;
+      }
+      bytes = estimateStateBytes(cur);
+    }
+
+    // Pass 4: drop oldest active CVEs one-by-one until within budget
+    if (bytes > maxPlaintextBytes) {
+      const cveEntries = Object.entries(cur.cves)
+        .filter(([, entry]) => entry.hidden)
+        .sort((a, b) => (a[1].updatedAt || 0) - (b[1].updatedAt || 0));
+      for (const [k] of cveEntries) {
+        if (bytes <= maxPlaintextBytes) break;
+        delete cur.cves[k];
+        droppedCves += 1;
+        bytes = estimateStateBytes(cur);
+      }
+    }
+
+    return { state: cur, bytes, compacted, droppedCves, prunedTombstones };
+  }
+
   root.SecVaultCrypto = {
     RW_PREFIX,
     RO_PREFIX,
@@ -270,6 +396,10 @@
     createEmptyVaultState,
     normalizeVaultState,
     mergeVaultStates,
+    stripTombstones,
+    estimateStateBytes,
+    statesEqual,
+    compactVaultState,
     bytesToBase64Url,
     base64UrlToBytes
   };

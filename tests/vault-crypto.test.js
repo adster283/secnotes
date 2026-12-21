@@ -122,4 +122,69 @@ describe("Web Crypto E2EE Vault Cryptography & LWW Merge", () => {
     expect(merged.vendors.oracle.hidden).toBe(true);
     expect(mergedReverse).toEqual(merged);       // commutative
   });
+
+  it("strips metadata from tombstones and supports stripTombstones / statesEqual", () => {
+    const norm = C.normalizeVaultState({
+      v: 1,
+      packs: { p1: { hidden: false, updatedAt: 500, label: "Drop", reason: "Drop" } },
+      vendors: { cisco: { hidden: false, updatedAt: 600, label: "Cisco", reason: "Removed" } },
+      products: { ios: { hidden: true, updatedAt: 700, label: "IOS", vendor: "Cisco" } },
+      cves: { "CVE-2025-1111": { hidden: false, updatedAt: 800, title: "Long title", reason: "Old" } }
+    });
+    expect(norm.packs.p1).toEqual({ hidden: false, updatedAt: 500 });
+    expect(norm.vendors.cisco).toEqual({ hidden: false, updatedAt: 600 });
+    expect(norm.cves["CVE-2025-1111"]).toEqual({ hidden: false, updatedAt: 800 });
+    expect(norm.products.ios.label).toBe("IOS");
+
+    const stripped = C.stripTombstones(norm);
+    expect(Object.keys(stripped.packs)).toHaveLength(0);
+    expect(Object.keys(stripped.vendors)).toHaveLength(0);
+    expect(Object.keys(stripped.cves)).toHaveLength(0);
+    expect(stripped.products.ios.hidden).toBe(true);
+
+    expect(C.statesEqual(stripped, C.stripTombstones(norm))).toBe(true);
+    expect(C.statesEqual(norm, stripped)).toBe(false);
+  });
+
+  it("compacts oversized vault state via expired tombstones, eviction, metadata trim, and oldest CVEs", () => {
+    const now = 1_800_000_000_000;
+    const oldTs = now - 40 * 24 * 60 * 60 * 1000; // 40d old (> 30d)
+    const freshTs = now - 2 * 24 * 60 * 60 * 1000; // 2d old
+
+    const state = C.createEmptyVaultState();
+    state.vendors["old-tomb"] = { hidden: false, updatedAt: oldTs };
+    state.vendors["fresh-tomb"] = { hidden: false, updatedAt: freshTs };
+    state.vendors["active-v"] = { hidden: true, updatedAt: now, label: "Cisco", reason: "Silenced reason text" };
+
+    // Add many CVEs with long titles so plaintext easily exceeds 20 KB
+    for (let i = 0; i < 200; i++) {
+      state.cves[`CVE-2025-${String(1000 + i)}`] = {
+        hidden: true,
+        updatedAt: now - (200 - i) * 1000,
+        reason: "Silenced during triage review",
+        title: "A".repeat(120)
+      };
+    }
+    // Add extra recent tombstones for pass 2 eviction
+    for (let i = 0; i < 60; i++) {
+      state.cves[`CVE-2024-${String(2000 + i)}`] = {
+        hidden: false,
+        updatedAt: freshTs + i
+      };
+    }
+
+    const beforeBytes = C.estimateStateBytes(state);
+    expect(beforeBytes).toBeGreaterThan(20000);
+
+    const res = C.compactVaultState(state, { maxPlaintextBytes: 6000, now });
+    expect(res.compacted).toBe(true);
+    expect(res.bytes).toBeLessThanOrEqual(6000);
+    expect(res.prunedTombstones).toBeGreaterThan(0);
+    expect(res.state.vendors["old-tomb"]).toBeUndefined();
+    expect(res.state.vendors["active-v"].hidden).toBe(true);
+    expect(res.droppedCves).toBeGreaterThan(0);
+    // Newest active CVE must survive while oldest CVEs were dropped
+    expect(res.state.cves["CVE-2025-1199"]).toBeDefined();
+    expect(res.state.cves["CVE-2025-1000"]).toBeUndefined();
+  });
 });
