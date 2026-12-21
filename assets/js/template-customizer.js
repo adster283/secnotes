@@ -57,7 +57,7 @@
       if (state.scope === "win-servers") {
         additions.push(
           `| extend _ScopeOS = strcat(coalesce(column_ifexists("OSPlatform", ""), _OSPlatform), " ", _OSDistribution, " ", coalesce(column_ifexists("OSVersionInfo", ""), _OSVersionInfo))`,
-          `| where (_ScopeOS has_any ("WindowsServer", "Windows Server")) or (_DeviceType =~ "Server" and _ScopeOS has "Windows")`
+          `| where _ScopeOS contains "WindowsServer" or _ScopeOS contains "Windows Server" or (_DeviceType =~ "Server" and _ScopeOS contains "Windows")`
         );
       }
       if (state.detail === "summary" || state.detail === "full") {

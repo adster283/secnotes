@@ -93,10 +93,10 @@
 
   function buildDeviceScopeFilterLines(scope) {
     if (scope === "win-servers") {
-      return [`| where (_OSCheck has_any ("WindowsServer", "Windows Server")) or (DeviceType =~ "Server" and _OSCheck has "Windows")`];
+      return [`| where _OSCheck contains "WindowsServer" or _OSCheck contains "Windows Server" or (DeviceType =~ "Server" and _OSCheck contains "Windows")`];
     }
     if (scope === "all-servers") {
-      return [`| where DeviceType =~ "Server" or (_OSCheck has_any ("WindowsServer", "Windows Server", "Linux", "Ubuntu", "RedHat", "Debian", "CentOS", "SUSE", "OracleLinux", "Rocky", "Alma"))`];
+      return [`| where DeviceType =~ "Server" or _OSCheck contains "WindowsServer" or _OSCheck contains "Windows Server" or _OSCheck contains "Linux" or _OSCheck contains "Ubuntu" or _OSCheck contains "RedHat" or _OSCheck contains "Red Hat" or _OSCheck contains "Debian" or _OSCheck contains "CentOS" or _OSCheck contains "SUSE" or _OSCheck contains "Rocky" or _OSCheck contains "Alma"`];
     }
     return [];
   }

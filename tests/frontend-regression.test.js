@@ -487,6 +487,9 @@ describe("Frontend Regression Checks (Script Order, CVE Lookup, KQL Builder, TV 
         if (/\b(nullif|ifnull|nvl)\s*\(/i.test(kql)) {
           errors.push(`${rel} block#${bi}: invalid SQL function (nullif/ifnull/nvl)`);
         }
+        if (/\bcontains_any\b/i.test(kql)) {
+          errors.push(`${rel} block#${bi}: invalid KQL operator contains_any`);
+        }
         if (/arg_max\([^)]+\)\./i.test(kql)) {
           errors.push(`${rel} block#${bi}: invalid arg_max(...).field access`);
         }
@@ -569,6 +572,7 @@ describe("Frontend Regression Checks (Script Order, CVE Lookup, KQL Builder, TV 
 
               expect(kql).not.toMatch(/dynamic\(\[[^\]]*(strcat|iff|iif|tostring|column_ifexists|array_length)\s*\(/i);
               expect(kql).not.toMatch(/\b(nullif|ifnull|nvl)\s*\(/i);
+              expect(kql).not.toMatch(/\bcontains_any\b/i);
               expect(kql).not.toMatch(/arg_max\([^)]+\)\./i);
               expect(kql).not.toMatch(/IsCompliant\s*==\s*true/i);
               if (/\bCvssScore\b/i.test(kql)) {
@@ -579,9 +583,13 @@ describe("Frontend Regression Checks (Script Order, CVE Lookup, KQL Builder, TV 
               expect(kql).toContain("LegacyOS");
 
               if (deviceScope === "win-servers") {
-                expect(kql).toContain('"WindowsServer", "Windows Server"');
+                expect(kql).toContain('_OSCheck contains "WindowsServer"');
+                expect(kql).toContain('_OSCheck contains "Windows Server"');
+                expect(kql).toContain('DeviceType =~ "Server" and _OSCheck contains "Windows"');
+                expect(kql).not.toContain('has_any ("WindowsServer"');
               } else if (deviceScope === "all-servers") {
                 expect(kql).toContain('DeviceType =~ "Server"');
+                expect(kql).toContain('_OSCheck contains "WindowsServer"');
               }
 
               // Validate | project -> | order by columns match
@@ -625,6 +633,7 @@ describe("Frontend Regression Checks (Script Order, CVE Lookup, KQL Builder, TV 
     expect(tcSrc).toContain("window.SecKqlEngine");
     expect(tcSrc).not.toMatch(/dynamic\(\[[^\]]*(strcat|iff|iif|tostring|column_ifexists|array_length)\s*\(/i);
     expect(tcSrc).not.toMatch(/\b(nullif|ifnull|nvl)\s*\(/i);
+    expect(tcSrc).not.toMatch(/\bcontains_any\b/i);
     expect(tcSrc).not.toMatch(/arg_max\([^)]+\)\./i);
     expect(tcSrc).not.toMatch(/IsCompliant\s*==\s*true/i);
     expect(readFile("layouts/hunting/builder.html")).toContain('data-scope="win-servers"');
