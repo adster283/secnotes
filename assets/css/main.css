@@ -551,9 +551,9 @@ main {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem 1.5rem;
-  padding: 0.75rem 1rem;
-  margin-bottom: 0.8rem;
+  gap: 0.65rem 1.25rem;
+  padding: 0.6rem 0.95rem;
+  margin-bottom: 0.75rem;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-left: 3px solid var(--accent);
@@ -1020,6 +1020,9 @@ main {
 
 .home-content-grid .feed-list {
   flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
 }
 
 .home-content-grid .feed-card-summary {
@@ -3701,11 +3704,12 @@ mark.rx-hit {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.45rem 1.05rem;
-  margin-bottom: 0.85rem;
-  padding: 0.48rem 0.85rem;
+  justify-content: space-between;
+  gap: 0.5rem 1.05rem;
+  margin-bottom: 0.75rem;
+  padding: 0.6rem 0.95rem;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
   background: var(--bg-elevated);
   font-size: 0.76rem;
   color: var(--text-muted);
@@ -4501,13 +4505,13 @@ button.brief-copy-pill.is-copied {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem 0.65rem;
+  gap: 0.45rem 0.75rem;
   margin-top: 0;
-  margin-bottom: 1.1rem;
-  padding: 0.5rem 0.85rem;
+  margin-bottom: 0.9rem;
+  padding: 0.6rem 0.95rem;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
 }
 
 .vendor-radar-chips {
@@ -5098,10 +5102,34 @@ a.ie-ioc-row:hover {
    & Bulk Device Timeline Export Cards
    ============================================================================ */
 @media (min-width: 980px) {
+  .radar-grid,
+  .wire-grid,
+  .home-content-grid {
+    grid-template-rows: auto 1fr;
+  }
+  .radar-col,
+  .wire-col,
+  .home-content-grid > section {
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-row: span 2;
+    align-content: stretch;
+  }
   .radar-col > .section-head,
   .wire-col > .section-head,
   .home-content-grid > section > .section-head {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-end;
+    gap: 0.45rem;
     min-height: 2.55rem;
+  }
+  .radar-col > .section-head > .section-controls,
+  .wire-col > .section-head > .section-controls,
+  .home-content-grid > section > .section-head > .section-controls {
+    width: 100%;
+    justify-content: space-between;
   }
 }
 
@@ -5736,5 +5764,15 @@ body.tv-showcase-mode .radar-bundle-children.is-hidden {
   padding-top: 0.55rem;
   border-top: 1px dashed var(--border);
   font-size: 0.78rem;
+}
+.dns-dmarc-reporting {
+  margin-top: 0.65rem;
+  padding-top: 0.6rem;
+  border-top: 1px dashed var(--border);
+}
+.dns-report-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
 }
 

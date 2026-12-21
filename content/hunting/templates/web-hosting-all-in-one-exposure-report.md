@@ -107,14 +107,33 @@ RawHits
 | join kind=leftouter TopDeviceCves on DeviceId
 | join kind=leftouter (
     DeviceInfo | where Timestamp > ago(Lookback) | summarize arg_max(Timestamp, *) by DeviceId
-    | project DeviceId, InventoryName = DeviceName, OSPlatform, OSVersionInfo, DeviceCategory, IsInternetFacing, ExposureLevel, DeviceInfoTime = Timestamp
+    | project DeviceId, LastCheckIn = Timestamp, InventoryName = DeviceName, OSPlatform, OSDistribution = column_ifexists("OSDistribution", ""), OSVersionInfo = column_ifexists("OSVersionInfo", ""), OSVersion = column_ifexists("OSVersion", ""), DeviceCategory, OnboardingStatus = column_ifexists("OnboardingStatus", ""), SensorHealthState = column_ifexists("SensorHealthState", ""), IsInternetFacing, ExposureLevel, DeviceInfoTime = Timestamp
 ) on DeviceId
 | extend DeviceName = coalesce(InventoryName, ObservedName, DeviceId),
          CriticalHighCveCount = coalesce(CriticalHighCveCount, 0),
          IsVulnerable = TargetCveCount > 0,
          IsActive = ActiveProcEvents > 0,
          InternetFacing = case(isnull(IsInternetFacing), "Unknown", IsInternetFacing == true, "Yes", "No"),
-         LegacyOS = OSPlatform in~ ("WindowsServer2012", "WindowsServer2012R2", "WindowsServer2008", "WindowsServer2008R2", "Windows7", "Windows8", "Windows81")
+         RawOS = coalesce(nullif(OSVersionInfo, ""), nullif(OSPlatform, ""), nullif(OSDistribution, ""), nullif(OSVersion, ""), "Unknown"),
+         _OSCheck = strcat(OSPlatform, " ", OSDistribution, " ", OSVersionInfo),
+         DefenderStatus = strcat("Enrolled: ", coalesce(nullif(OnboardingStatus, ""), "Unknown"), " | Sensor: ", coalesce(nullif(SensorHealthState, ""), "Unknown"))
+| extend OSDisplay = case(
+    _OSCheck has_any ("WindowsServer2025", "Server 2025"), "Windows Server 2025",
+    _OSCheck has_any ("WindowsServer2022", "Server 2022"), "Windows Server 2022",
+    _OSCheck has_any ("WindowsServer2019", "Server 2019"), "Windows Server 2019",
+    _OSCheck has_any ("WindowsServer2016", "Server 2016"), "Windows Server 2016",
+    _OSCheck has_any ("WindowsServer2012R2", "Server 2012 R2"), "Windows Server 2012 R2",
+    _OSCheck has_any ("WindowsServer2012", "Server 2012"), "Windows Server 2012",
+    _OSCheck has_any ("WindowsServer2008R2", "Server 2008 R2"), "Windows Server 2008 R2",
+    _OSCheck has_any ("WindowsServer2008", "Server 2008"), "Windows Server 2008",
+    _OSCheck has_any ("Windows11", "Windows 11"), "Windows 11",
+    _OSCheck has_any ("Windows10", "Windows 10"), "Windows 10",
+    _OSCheck has_any ("Windows81", "Windows 8.1"), "Windows 8.1",
+    _OSCheck has_any ("Windows8", "Windows 8"), "Windows 8",
+    _OSCheck has_any ("Windows7", "Windows 7"), "Windows 7",
+    RawOS
+),
+         LegacyOS = (_OSCheck has_any ("WindowsServer2012", "WindowsServer2012R2", "Server 2012", "WindowsServer2008", "WindowsServer2008R2", "Server 2008", "Windows7", "Windows 7", "Windows8", "Windows81", "Windows 8"))
 | extend TriagePriority = case(
     SuspiciousChildEvents > 0 or RelatedAlertEvents > 0, "1 - CRITICAL: Active webshell spawn or Defender alert — Investigate immediately",
     IsVulnerable and IsInternetFacing == true, "2 - URGENT PATCH: Internet-facing vulnerable web host",
@@ -122,6 +141,15 @@ RawHits
     IsVulnerable, "4 - PATCH: Critical/High web server CVEs in TVM",
     IsActive and IsInternetFacing == true, "5 - AUDIT: Internet-facing active web host",
     "6 - Inventory/lifecycle review"
+)
+| extend _Reasons = array_concat(
+    iff(IsInternetFacing == true, pack_array("internet exposed"), dynamic([])),
+    iff(LegacyOS, pack_array(strcat("outdated OS (", OSDisplay, ")")), dynamic([])),
+    iff(TargetCveCount > 0, pack_array(strcat(tostring(TargetCveCount), " critical/high web CVEs")), dynamic([])),
+    iff(CriticalHighCveCount > 0, pack_array(strcat(tostring(CriticalHighCveCount), " total device critical/high CVEs")), dynamic([])),
+    iff(RelatedAlertEvents > 0, pack_array(strcat(tostring(RelatedAlertEvents), " active Defender alert(s)")), dynamic([])),
+    iff(SuspiciousChildEvents > 0, pack_array("suspicious webshell child process"), dynamic([])),
+    iff(IsActive and TargetCveCount == 0 and SuspiciousChildEvents == 0 and RelatedAlertEvents == 0, pack_array("active web hosting process observed"), dynamic([]))
 )
 | extend TriageSummary = strcat(
     case(
@@ -131,15 +159,7 @@ RawHits
         "Audit"
     ),
     ": ",
-    strcat_array(array_concat(
-        iff(IsInternetFacing == true, dynamic(["internet exposed"]), dynamic([])),
-        iff(LegacyOS, dynamic([strcat("outdated OS (", OSPlatform, ")")]), dynamic([])),
-        iff(TargetCveCount > 0, dynamic([strcat(tostring(TargetCveCount), " critical/high web CVEs")]), dynamic([])),
-        iff(CriticalHighCveCount > 0, dynamic([strcat(tostring(CriticalHighCveCount), " total device critical/high CVEs")]), dynamic([])),
-        iff(RelatedAlertEvents > 0, dynamic([strcat(tostring(RelatedAlertEvents), " active Defender alert(s)")]), dynamic([])),
-        iff(SuspiciousChildEvents > 0, dynamic(["suspicious webshell child process"]), dynamic([])),
-        iff(IsActive and TargetCveCount == 0 and SuspiciousChildEvents == 0 and RelatedAlertEvents == 0, dynamic(["active web hosting process observed"]), dynamic([]))
-    ), ", ")
+    iff(array_length(_Reasons) > 0, strcat_array(_Reasons, ", "), "target software detected — verify version")
 )
 | extend PatchWave = case(
     SuspiciousChildEvents > 0 or RelatedAlertEvents > 0, "IR / Isolate",
@@ -148,6 +168,6 @@ RawHits
     IsActive, "Wave 3",
     "Wave 4"
 )
-| project TriagePriority, TriageSummary, PatchWave, DeviceName, DeviceId, OSPlatform, OSVersionInfo, InternetFacing, ExposureLevel, LegacyOS, InstalledVersions, MatchedCves, TopCves, ActiveAlerts, LastActivity, ActivityExamples
+| project TriagePriority, TriageSummary, PatchWave, DeviceName, DeviceId, CriticalHighCveCount, DefenderStatus, LastCheckIn, OSDisplay, RawOS, InternetFacing, ExposureLevel, LegacyOS, InstalledVersions, MatchedCves, TopCves, ActiveAlerts, LastActivity, ActivityExamples
 | order by TriagePriority asc, CriticalHighCveCount desc
 ```

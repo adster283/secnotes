@@ -17,6 +17,8 @@
   <script src="{{ $themeJs.RelPermalink }}" integrity="{{ $themeJs.Data.Integrity }}"></script>
   {{ $domJs := resources.Get "js/dom-safe.js" | minify | fingerprint }}
   <script defer src="{{ $domJs.RelPermalink }}" integrity="{{ $domJs.Data.Integrity }}"></script>
+  {{ $kqlEngineJs := resources.Get "js/kql-engine.js" | minify | fingerprint }}
+  <script defer src="{{ $kqlEngineJs.RelPermalink }}" integrity="{{ $kqlEngineJs.Data.Integrity }}"></script>
   {{ $css := resources.Get "css/main.css" | minify | fingerprint }}
   <link rel="stylesheet" href="{{ $css.RelPermalink }}" integrity="{{ $css.Data.Integrity }}">
 </head>

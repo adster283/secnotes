@@ -237,7 +237,7 @@
     </div>
 
     <div class="feed-list">
-      {{ range first 3 $templatePages }}
+      {{ range first 2 $templatePages }}
       <a class="feed-card feed-card-template" href="{{ .RelPermalink }}">
         <div class="feed-card-meta">
           <span class="badge badge-accent">PRIORITY TEMPLATE</span>
@@ -252,7 +252,7 @@
       </a>
       {{ end }}
 
-      {{ range first 2 $standardHunts }}
+      {{ range first 1 $standardHunts }}
       <a class="feed-card" href="{{ .RelPermalink }}">
         <div class="feed-card-meta">
           <span class="badge badge-cyan">KQL</span>

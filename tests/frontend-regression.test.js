@@ -350,6 +350,7 @@ describe("Frontend Regression Checks (Script Order, CVE Lookup, KQL Builder, TV 
     ctx.window.location = ctx.location;
 
     vm.runInContext(readFile("assets/js/dom-safe.js"), ctx);
+    vm.runInContext(readFile("assets/js/kql-engine.js"), ctx);
     vm.runInContext(readFile("assets/js/kql-builder.js"), ctx);
     await new Promise((r) => setTimeout(r, 30));
 
@@ -462,5 +463,164 @@ describe("Frontend Regression Checks (Script Order, CVE Lookup, KQL Builder, TV 
     const maintDoc = readFile("SECURITY-MAINTENANCE.md");
     expect(maintDoc).toContain("Dependabot");
     expect(maintDoc).toContain("govulncheck");
+  });
+
+  it("lints all content/hunting/**/*.md KQL blocks for dynamic([expr]) and unprojected order-by columns", () => {
+    const walk = (dir) => {
+      let out = [];
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, e.name);
+        if (e.isDirectory()) out.push(...walk(p));
+        else if (e.name.endsWith(".md")) out.push(p);
+      }
+      return out;
+    };
+    const errors = [];
+    for (const file of walk(path.join(ROOT, "content/hunting"))) {
+      const rel = path.relative(ROOT, file);
+      const txt = fs.readFileSync(file, "utf8");
+      const blocks = [...txt.matchAll(/```(?:kql|kusto)?\n([\s\S]*?)```/g)].map((m) => m[1]);
+      blocks.forEach((kql, bi) => {
+        if (/dynamic\(\[[^\]]*(strcat|iff|iif|tostring|column_ifexists|array_length)\s*\(/i.test(kql)) {
+          errors.push(`${rel} block#${bi}: invalid dynamic([expr])`);
+        }
+        const stages = kql.split(/\n\| /);
+        for (let i = 0; i < stages.length - 1; i++) {
+          const s1 = stages[i].trim();
+          const s2 = stages[i + 1].trim();
+          if (s1.startsWith("project ") && (s2.startsWith("order by ") || s2.startsWith("sort by "))) {
+            const projStr = s1.slice("project ".length);
+            const cols = [];
+            let cur = "";
+            let depth = 0;
+            for (const ch of projStr) {
+              if (ch === "(" || ch === "[") depth++;
+              else if (ch === ")" || ch === "]") depth--;
+              else if (ch === "," && depth === 0) {
+                cols.push(cur);
+                cur = "";
+                continue;
+              }
+              cur += ch;
+            }
+            if (cur) cols.push(cur);
+            const projSet = new Set(cols.map((c) => {
+              const t = c.trim();
+              const eq = t.indexOf("=");
+              return (eq > 0 ? t.slice(0, eq) : t).trim();
+            }));
+            const ordLine = s2.split("\n")[0].replace(/^(order|sort) by\s+/, "");
+            const ordCols = ordLine.split(",").map((c) => c.trim().split(/\s+/)[0]);
+            const missing = ordCols.filter((c) => c && !projSet.has(c));
+            if (missing.length) errors.push(`${rel} block#${bi}: order by unprojected ${missing.join(", ")}`);
+          }
+        }
+      });
+    }
+    expect(errors).toEqual([]);
+  });
+
+  it("shared SecKqlEngine produces valid KQL across output modes, scopes, tenancy & platforms", () => {
+    const engineCtx = { globalThis: null };
+    engineCtx.globalThis = engineCtx;
+    vm.createContext(engineCtx);
+    vm.runInContext(readFile("assets/js/kql-engine.js"), engineCtx);
+    const eng = engineCtx.SecKqlEngine;
+    expect(eng).toBeDefined();
+
+    for (const target of ["cve", "tech"]) {
+      for (const detail of ["quick", "summary", "full"]) {
+        for (const platform of ["xdr", "sentinel"]) {
+          for (const tenant of ["single", "multi"]) {
+            for (const deviceScope of ["all", "win-servers", "all-servers"]) {
+              const kql = eng.buildUnifiedExposureQuery({
+                target,
+                detail,
+                platform,
+                tenant,
+                lookback: "30d",
+                deviceScope,
+                includeVersions: true,
+                includeTopCves: true,
+                includeIocs: true,
+                includeNetwork: true,
+                cves: target === "cve" ? ["CVE-2025-29927"] : [],
+                software: ["next.js", "node.js"],
+                binaries: ["node.exe"],
+                ips: ["203.0.113.10"],
+                domains: ["evil.example"],
+                hashes: ["a".repeat(64)],
+                keywords: ["/exploit"],
+                fixedSummary: ["Next.js >= 15.2.3"],
+                label: "Test"
+              });
+
+              expect(kql).not.toMatch(/dynamic\(\[[^\]]*(strcat|iff|iif|tostring|column_ifexists|array_length)\s*\(/i);
+              expect(kql).toContain("OSDisplay");
+              expect(kql).toContain("RawOS");
+              expect(kql).toContain("LegacyOS");
+
+              if (deviceScope === "win-servers") {
+                expect(kql).toContain('"WindowsServer", "Windows Server"');
+              } else if (deviceScope === "all-servers") {
+                expect(kql).toContain('DeviceType =~ "Server"');
+              }
+
+              // Validate | project -> | order by columns match
+              const lines = kql.split("\n").map((l) => l.trim());
+              const projLine = [...lines].reverse().find((l) => l.startsWith("| project "));
+              const ordLine = [...lines].reverse().find((l) => l.startsWith("| order by "));
+              expect(projLine).toBeDefined();
+              expect(ordLine).toBeDefined();
+              const projSet = new Set(projLine.slice("| project ".length).split(",").map((c) => c.trim().split("=")[0].trim()));
+              const ordCols = ordLine.slice("| order by ".length).split(",").map((c) => c.trim().split(/\s+/)[0]);
+              for (const col of ordCols) {
+                expect(projSet.has(col)).toBe(true);
+              }
+              expect(projSet.has("ConfirmedCveHits")).toBe(true);
+
+              if (detail === "summary") {
+                expect(kql).toContain("pack_array(");
+                expect(kql).toContain("DefenderStatus");
+                expect(kql).toContain("scid-2010");
+              } else if (detail === "full") {
+                expect(kql).toContain("DefenderEnrolled");
+                expect(kql).toContain("SensorStatus");
+                expect(kql).toContain("AvStatus");
+                expect(kql).toContain("LastCheckIn");
+                expect(kql).toContain("LastAvScan");
+                expect(kql).toContain("LastAvScanType");
+              }
+              if (platform === "sentinel") {
+                expect(kql).toContain("TimeGenerated");
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Confirm all 3 consumers delegate to SecKqlEngine and builder exposes Windows Servers scope button
+    expect(readFile("assets/js/kql-builder.js")).toContain("window.SecKqlEngine.buildUnifiedExposureQuery");
+    expect(readFile("assets/js/cve-lookup.js")).toContain("window.SecKqlEngine.buildUnifiedExposureQuery");
+    expect(readFile("assets/js/template-customizer.js")).toContain("window.SecKqlEngine");
+    expect(readFile("assets/js/template-customizer.js")).not.toMatch(/dynamic\(\[[^\]]*(strcat|iff|iif|tostring|column_ifexists|array_length)\s*\(/i);
+    expect(readFile("layouts/hunting/builder.html")).toContain('data-scope="win-servers"');
+    expect(readFile("layouts/hunting/single.html")).toContain('data-tc-scope="win-servers"');
+  });
+
+  it("Email DNS auditor analyzes DMARC reporting configuration, providers & schedule", () => {
+    const dnsSrc = readFile("assets/js/tool-email-dns.js");
+    expect(dnsSrc).toContain("DMARC_REPORT_PROVIDERS");
+    expect(dnsSrc).toContain("parseDmarcReporting");
+    expect(dnsSrc).toContain("DMARC Reporting Configuration");
+    expect(dnsSrc).toContain("Reporting Enabled");
+    expect(dnsSrc).toContain("Reporting Disabled");
+    expect(dnsSrc).toContain("AGGREGATE REPORTS (rua=)");
+    expect(dnsSrc).toContain("FORENSIC REPORTS (ruf=)");
+    expect(dnsSrc).toContain("dmarcian");
+    expect(dnsSrc).toContain("valimail.com");
+    expect(dnsSrc).toContain("decodeDmarcFo");
+    expect(dnsSrc).toContain("formatInterval");
   });
 });

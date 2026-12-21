@@ -93,13 +93,32 @@ RawHits
 | join kind=leftouter TopDeviceCves on DeviceId
 | join kind=leftouter (
     DeviceInfo | where Timestamp > ago(Lookback) | summarize arg_max(Timestamp, *) by DeviceId
-    | project DeviceId, InventoryName = DeviceName, OSPlatform, OSVersionInfo, DeviceCategory, IsInternetFacing, ExposureLevel
+    | project DeviceId, LastCheckIn = Timestamp, InventoryName = DeviceName, OSPlatform, OSDistribution = column_ifexists("OSDistribution", ""), OSVersionInfo = column_ifexists("OSVersionInfo", ""), OSVersion = column_ifexists("OSVersion", ""), DeviceCategory, OnboardingStatus = column_ifexists("OnboardingStatus", ""), SensorHealthState = column_ifexists("SensorHealthState", ""), IsInternetFacing, ExposureLevel
 ) on DeviceId
 | extend DeviceName = coalesce(InventoryName, ObservedName, DeviceId),
          CriticalHighCveCount = coalesce(CriticalHighCveCount, 0),
          IsVulnerable = TargetCveCount > 0,
          InternetFacing = case(isnull(IsInternetFacing), "Unknown", IsInternetFacing == true, "Yes", "No"),
-         LegacyOS = OSPlatform in~ ("WindowsServer2012", "WindowsServer2012R2", "WindowsServer2008", "WindowsServer2008R2")
+         RawOS = coalesce(nullif(OSVersionInfo, ""), nullif(OSPlatform, ""), nullif(OSDistribution, ""), nullif(OSVersion, ""), "Unknown"),
+         _OSCheck = strcat(OSPlatform, " ", OSDistribution, " ", OSVersionInfo),
+         DefenderStatus = strcat("Enrolled: ", coalesce(nullif(OnboardingStatus, ""), "Unknown"), " | Sensor: ", coalesce(nullif(SensorHealthState, ""), "Unknown"))
+| extend OSDisplay = case(
+    _OSCheck has_any ("WindowsServer2025", "Server 2025"), "Windows Server 2025",
+    _OSCheck has_any ("WindowsServer2022", "Server 2022"), "Windows Server 2022",
+    _OSCheck has_any ("WindowsServer2019", "Server 2019"), "Windows Server 2019",
+    _OSCheck has_any ("WindowsServer2016", "Server 2016"), "Windows Server 2016",
+    _OSCheck has_any ("WindowsServer2012R2", "Server 2012 R2"), "Windows Server 2012 R2",
+    _OSCheck has_any ("WindowsServer2012", "Server 2012"), "Windows Server 2012",
+    _OSCheck has_any ("WindowsServer2008R2", "Server 2008 R2"), "Windows Server 2008 R2",
+    _OSCheck has_any ("WindowsServer2008", "Server 2008"), "Windows Server 2008",
+    _OSCheck has_any ("Windows11", "Windows 11"), "Windows 11",
+    _OSCheck has_any ("Windows10", "Windows 10"), "Windows 10",
+    _OSCheck has_any ("Windows81", "Windows 8.1"), "Windows 8.1",
+    _OSCheck has_any ("Windows8", "Windows 8"), "Windows 8",
+    _OSCheck has_any ("Windows7", "Windows 7"), "Windows 7",
+    RawOS
+),
+         LegacyOS = (_OSCheck has_any ("WindowsServer2012", "WindowsServer2012R2", "Server 2012", "WindowsServer2008", "WindowsServer2008R2", "Server 2008", "Windows7", "Windows 7", "Windows8", "Windows81", "Windows 8"))
 | extend TriagePriority = case(
     SuspiciousChildEvents > 0 or RelatedAlertEvents > 0, "1 - CRITICAL: Suspicious .NET child shell or alert",
     IsVulnerable and IsInternetFacing == true, "2 - URGENT PATCH: Internet-facing vulnerable .NET host",
@@ -107,18 +126,19 @@ RawHits
     ActiveProcEvents > 0, "4 - AUDIT: Active .NET server host",
     "5 - Inventory/lifecycle review"
 )
+| extend _Reasons = array_concat(
+    iff(IsInternetFacing == true, pack_array("internet exposed"), dynamic([])),
+    iff(LegacyOS, pack_array(strcat("outdated OS (", OSDisplay, ")")), dynamic([])),
+    iff(TargetCveCount > 0, pack_array(strcat(tostring(TargetCveCount), " critical/high .NET CVEs")), dynamic([])),
+    iff(CriticalHighCveCount > 0, pack_array(strcat(tostring(CriticalHighCveCount), " total device critical/high CVEs")), dynamic([])),
+    iff(RelatedAlertEvents > 0, pack_array(strcat(tostring(RelatedAlertEvents), " active alert(s)")), dynamic([])),
+    iff(SuspiciousChildEvents > 0, pack_array("suspicious child shell"), dynamic([]))
+)
 | extend TriageSummary = strcat(
     case(SuspiciousChildEvents > 0 or RelatedAlertEvents > 0, "Critical investigate", IsVulnerable and IsInternetFacing == true, "Urgent patch", IsVulnerable, "Patch required", "Audit"),
     ": ",
-    strcat_array(array_concat(
-        iff(IsInternetFacing == true, dynamic(["internet exposed"]), dynamic([])),
-        iff(LegacyOS, dynamic([strcat("outdated OS (", OSPlatform, ")")]), dynamic([])),
-        iff(TargetCveCount > 0, dynamic([strcat(tostring(TargetCveCount), " critical/high .NET CVEs")]), dynamic([])),
-        iff(CriticalHighCveCount > 0, dynamic([strcat(tostring(CriticalHighCveCount), " total device critical/high CVEs")]), dynamic([])),
-        iff(RelatedAlertEvents > 0, dynamic([strcat(tostring(RelatedAlertEvents), " active alert(s)")]), dynamic([])),
-        iff(SuspiciousChildEvents > 0, dynamic(["suspicious child shell"]), dynamic([]))
-    ), ", ")
+    iff(array_length(_Reasons) > 0, strcat_array(_Reasons, ", "), "target software detected — verify version")
 )
-| project TriagePriority, TriageSummary, DeviceName, DeviceId, OSPlatform, OSVersionInfo, InternetFacing, ExposureLevel, LegacyOS, InstalledVersions, MatchedCves, TopCves, ActiveAlerts, LastActivity, ActivityExamples
+| project TriagePriority, TriageSummary, DeviceName, DeviceId, CriticalHighCveCount, DefenderStatus, LastCheckIn, OSDisplay, RawOS, InternetFacing, ExposureLevel, LegacyOS, InstalledVersions, MatchedCves, TopCves, ActiveAlerts, LastActivity, ActivityExamples
 | order by TriagePriority asc, CriticalHighCveCount desc
 ```

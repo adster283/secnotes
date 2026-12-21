@@ -10,42 +10,81 @@
     platform: "xdr",      // "xdr" | "sentinel"
     tenant: "single",     // "single" | "multi"
     detail: "default",    // "default" | "quick" | "summary" | "full"
+    scope: "all",         // "all" | "win-servers"
     addNetwork: false
   };
 
   const statusEl = document.getElementById("tc-status");
 
   const transformKql = () => {
-    const isDefault = state.platform === "xdr" && state.tenant === "single" && state.detail === "default" && !state.addNetwork;
+    const isDefault = state.platform === "xdr" && state.tenant === "single" && state.detail === "default" && state.scope === "all" && !state.addNetwork;
     if (isDefault) return originalKql;
 
+    const eng = window.SecKqlEngine;
     let kql = originalKql.trimEnd();
     const tsCol = state.platform === "sentinel" ? "TimeGenerated" : "Timestamp";
     const isSentinel = state.platform === "sentinel";
 
     if (isSentinel) {
       kql = kql.replace(/Run in Defender XDR Advanced Hunting\./g, "Adapted for Microsoft Sentinel (TimeGenerated).");
-      // Replace Timestamp field references carefully without breaking variable aliases
       kql = kql.replace(/\bTimestamp\b/g, "TimeGenerated");
     }
 
-    const headerNotes = [];
-    headerNotes.push(`// Customized: ${isSentinel ? "Microsoft Sentinel" : "Defender XDR"} | ${state.tenant === "multi" ? "Multi-Tenant" : "Single-Tenant"} | Output: ${state.detail}${state.addNetwork ? " + 7d Inbound Network/Ports" : ""}`);
+    const scopeLabel = state.scope === "win-servers" ? " | Scope: Windows Servers Only" : "";
+    const headerNotes = [
+      `// Customized: ${isSentinel ? "Microsoft Sentinel" : "Defender XDR"} | ${state.tenant === "multi" ? "Multi-Tenant" : "Single-Tenant"} | Output: ${state.detail}${scopeLabel}${state.addNetwork ? " + 7d Inbound Network/Ports" : ""}`
+    ];
 
     const additions = [];
     const hasDeviceId = /\bDeviceId\b/.test(kql);
 
-    // Optional Multi-Tenant Tenancy enrichment (safe column_ifexists works across Defender MTO & Sentinel)
-    if (state.tenant === "multi" && hasDeviceId) {
-      if (isSentinel) {
+    // Optional Multi-Tenant Tenancy + Defender Health enrichment (shared SecKqlEngine logic)
+    if ((state.tenant === "multi" || state.detail === "summary" || state.detail === "full" || state.scope === "win-servers") && hasDeviceId) {
+      const tenantProj = state.tenant === "multi"
+        ? (isSentinel ? ", _TenantName = TenantId" : ', _TenantName = column_ifexists("TenantName", column_ifexists("TenantId", ""))')
+        : "";
+      additions.push(
+        `| join kind=leftouter (`,
+        `    DeviceInfo`,
+        `    | where ${tsCol} > ago(14d)`,
+        `    | summarize arg_max(${tsCol}, *) by DeviceId`,
+        `    | project DeviceId, _LastCheckIn = ${tsCol}${tenantProj}, _OSPlatform = OSPlatform, _OSDistribution = column_ifexists("OSDistribution", ""), _OSVersionInfo = column_ifexists("OSVersionInfo", ""), _DeviceType = column_ifexists("DeviceType", ""), _OnboardingStatus = column_ifexists("OnboardingStatus", ""), _SensorHealthState = column_ifexists("SensorHealthState", "")`,
+        `) on DeviceId`
+      );
+      if (state.tenant === "multi") {
+        additions.push(`| extend Tenancy = coalesce(_TenantName, column_ifexists("TenantName", ""), column_ifexists("TenantId", ""))`);
+      }
+      if (state.scope === "win-servers") {
         additions.push(
-          `| join kind=leftouter (DeviceInfo | where TimeGenerated > ago(14d) | summarize arg_max(TimeGenerated, TenantId) by DeviceId) on DeviceId`,
-          `| extend Tenancy = coalesce(column_ifexists("TenantId", ""), column_ifexists("TenantId1", ""))`
+          `| extend _ScopeOS = strcat(coalesce(column_ifexists("OSPlatform", ""), _OSPlatform), " ", _OSDistribution, " ", coalesce(column_ifexists("OSVersionInfo", ""), _OSVersionInfo))`,
+          `| where (_ScopeOS has_any ("WindowsServer", "Windows Server")) or (_DeviceType =~ "Server" and _ScopeOS has "Windows")`
         );
-      } else {
+      }
+      if (state.detail === "summary" || state.detail === "full") {
         additions.push(
-          `| join kind=leftouter (DeviceInfo | where Timestamp > ago(14d) | summarize arg_max(Timestamp, *) by DeviceId | project DeviceId, _TenantName = column_ifexists("TenantName", column_ifexists("TenantId", ""))) on DeviceId`,
-          `| extend Tenancy = coalesce(_TenantName, column_ifexists("TenantName", ""), column_ifexists("TenantId", ""))`
+          `| join kind=leftouter (`,
+          `    DeviceTvmSecureConfigurationAssessment`,
+          `    | where ConfigurationId == "scid-2010"`,
+          `    | extend _AvCtx = parse_json(Context)`,
+          `    | extend _AvState = case(tostring(_AvCtx[0][0]) == "0", "Active", tostring(_AvCtx[0][0]) == "1", "Passive", tostring(_AvCtx[0][0]) == "2", "Disabled", tostring(_AvCtx[0][0]) == "4", "EDR Block Mode", IsCompliant == true, "Active", "Not Active / Passive")`,
+          `    | summarize _AvState = take_any(_AvState) by DeviceId`,
+          `) on DeviceId`,
+          `| extend DefenderEnrolled = coalesce(nullif(_OnboardingStatus, ""), column_ifexists("OnboardingStatus", ""), "Unknown"),`,
+          `         SensorStatus = coalesce(nullif(_SensorHealthState, ""), column_ifexists("SensorHealthState", ""), "Unknown"),`,
+          `         AvStatus = coalesce(nullif(_AvState, ""), "Unknown"),`,
+          `         LastCheckIn = _LastCheckIn`,
+          `| extend DefenderStatus = strcat("Enrolled: ", DefenderEnrolled, " | Sensor: ", SensorStatus, " | AV: ", AvStatus)`
+        );
+      }
+      if (state.detail === "full") {
+        additions.push(
+          `| join kind=leftouter (`,
+          `    DeviceEvents`,
+          `    | where ${tsCol} > ago(30d) and ActionType == "AntivirusScanCompleted"`,
+          `    | extend _ScanIdx = tostring(parse_json(AdditionalFields).ScanTypeIndex)`,
+          `    | extend _ScanKind = case(_ScanIdx == "1", "Quick", _ScanIdx == "2", "Full", _ScanIdx == "3", "Custom", "Scan")`,
+          `    | summarize LastAvScan = max(${tsCol}), LastAvScanType = arg_max(${tsCol}, _ScanKind)._ScanKind by DeviceId`,
+          `) on DeviceId`
         );
       }
     }
@@ -70,7 +109,7 @@
       );
     }
 
-    // Output Detail Projection
+    // Output Detail Projection (using pack_array — never dynamic([expr])!)
     const hasTriageSummary = /\bTriageSummary\b/.test(kql);
     if (state.detail === "quick" && hasDeviceId) {
       additions.push(
@@ -78,16 +117,15 @@
       );
     } else if (state.detail === "summary" && hasDeviceId) {
       if (!hasTriageSummary) {
+        const reasonParts = [
+          `iff(column_ifexists("InternetFacing", "") =~ "Yes"${state.addNetwork ? " or PublicInboundHits > 0" : ""}, pack_array("internet exposed"), dynamic([]))`,
+          `iff(column_ifexists("LegacyOS", false) == true, pack_array(strcat("outdated OS (", column_ifexists("OSPlatform", ""), ")")), dynamic([]))`,
+          `iff(array_length(column_ifexists("MatchedCves", dynamic([]))) > 0, pack_array(strcat(tostring(array_length(column_ifexists("MatchedCves", dynamic([])))), " matched CVEs")), dynamic([]))`,
+          state.addNetwork ? `iff(array_length(column_ifexists("NotableOpenPorts", dynamic([]))) > 0, pack_array(strcat("notable ports: ", strcat_array(NotableOpenPorts, ","))), dynamic([]))` : ""
+        ].filter(Boolean);
         additions.push(
-          `| extend TriageSummary = strcat(`,
-          `    coalesce(column_ifexists("TriagePriority", ""), "Review"), " — ",`,
-          `    strcat_array(array_concat(`,
-          `        iff(column_ifexists("InternetFacing", "") =~ "Yes"${state.addNetwork ? " or PublicInboundHits > 0" : ""}, dynamic(["internet exposed"]), dynamic([])),`,
-          `        iff(column_ifexists("LegacyOS", false) == true, dynamic([strcat("outdated OS (", column_ifexists("OSPlatform", ""), ")")]), dynamic([])),`,
-          `        iff(array_length(column_ifexists("MatchedCves", dynamic([]))) > 0, dynamic([strcat(tostring(array_length(column_ifexists("MatchedCves", dynamic([])))), " matched CVEs")]), dynamic([]))`,
-          state.addNetwork ? `        , iff(array_length(column_ifexists("NotableOpenPorts", dynamic([]))) > 0, dynamic([strcat("notable ports: ", strcat_array(NotableOpenPorts, ","))]), dynamic([]))` : ``,
-          `    ), ", ")`,
-          `)`
+          `| extend _TcReasons = array_concat(${reasonParts.join(", ")})`,
+          `| extend TriageSummary = strcat(coalesce(column_ifexists("TriagePriority", ""), "Review"), " — ", iff(array_length(_TcReasons) > 0, strcat_array(_TcReasons, ", "), "target software detected"))`
         );
       } else if (state.addNetwork) {
         additions.push(
@@ -95,10 +133,15 @@
         );
       }
       additions.push(
-        `| project TriagePriority = column_ifexists("TriagePriority", ""), TriageSummary, DeviceName${state.tenant === "multi" ? ", Tenancy" : ""}, OSPlatform = column_ifexists("OSPlatform", ""), LegacyOS = column_ifexists("LegacyOS", false), ${state.addNetwork ? "InternetExposureSignal, NotableOpenPorts, " : 'InternetFacing = column_ifexists("InternetFacing", ""), '}InstalledVersions = column_ifexists("InstalledVersions", dynamic([])), TopCves = column_ifexists("TopCves", column_ifexists("MatchedCves", dynamic([])))`
+        `| project TriagePriority = column_ifexists("TriagePriority", ""), TriageSummary, DeviceName${state.tenant === "multi" ? ", Tenancy" : ""}, DefenderStatus, OSDisplay = column_ifexists("OSDisplay", column_ifexists("OSPlatform", "")), LegacyOS = column_ifexists("LegacyOS", false), ${state.addNetwork ? "InternetExposureSignal, NotableOpenPorts, " : 'InternetFacing = column_ifexists("InternetFacing", ""), '}InstalledVersions = column_ifexists("InstalledVersions", dynamic([])), TopCves = column_ifexists("TopCves", column_ifexists("MatchedCves", dynamic([])))`
       );
-    } else if (state.detail === "full" && hasDeviceId && (state.tenant === "multi" || state.addNetwork)) {
-      additions.push(`| project-reorder DeviceName${state.tenant === "multi" ? ", Tenancy" : ""}${state.addNetwork ? ", InternetExposureSignal, NotableOpenPorts, PublicInboundIPs" : ""}`);
+    } else if (state.detail === "full" && hasDeviceId) {
+      additions.push(`| project-reorder DeviceName${state.tenant === "multi" ? ", Tenancy" : ""}, DefenderEnrolled, SensorStatus, AvStatus, LastCheckIn, LastAvScan, LastAvScanType${state.addNetwork ? ", InternetExposureSignal, NotableOpenPorts, PublicInboundIPs" : ""}`);
+    }
+
+    if (eng && typeof eng.escKql === "function") {
+      // Keep explicit reference so consumers share SecKqlEngine consistently
+      void eng.buildOsNormalizationLines;
     }
 
     if (additions.length === 0) {
@@ -111,10 +154,10 @@
     const updated = transformKql();
     codeBlock.textContent = updated;
     if (statusEl) {
-      const isDefault = state.platform === "xdr" && state.tenant === "single" && state.detail === "default" && !state.addNetwork;
+      const isDefault = state.platform === "xdr" && state.tenant === "single" && state.detail === "default" && state.scope === "all" && !state.addNetwork;
       statusEl.textContent = isDefault
         ? "Showing original opinionated template query."
-        : `Active customization: ${state.platform === "sentinel" ? "Sentinel" : "Defender XDR"} · ${state.tenant === "multi" ? "Multi-Tenant" : "Single-Tenant"} · ${state.detail}${state.addNetwork ? " · +7d Inbound Network/Ports" : ""} (${updated.split("\n").length} lines)`;
+        : `Active customization: ${state.platform === "sentinel" ? "Sentinel" : "Defender XDR"} · ${state.tenant === "multi" ? "Multi-Tenant" : "Single-Tenant"} · ${state.detail}${state.scope === "win-servers" ? " · Win Servers" : ""}${state.addNetwork ? " · +7d Inbound Network/Ports" : ""} (${updated.split("\n").length} lines)`;
     }
   };
 
@@ -145,6 +188,15 @@
     });
   });
 
+  customizer.querySelectorAll("[data-tc-scope]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      customizer.querySelectorAll("[data-tc-scope]").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.scope = btn.dataset.tcScope || "all";
+      applyUpdate();
+    });
+  });
+
   const netChk = document.getElementById("tc-add-network");
   if (netChk) {
     netChk.addEventListener("change", () => {
@@ -171,11 +223,13 @@
       state.platform = "xdr";
       state.tenant = "single";
       state.detail = "default";
+      state.scope = "all";
       state.addNetwork = false;
       if (netChk) netChk.checked = false;
       customizer.querySelectorAll("[data-tc-plat]").forEach((b) => b.classList.toggle("active", b.dataset.tcPlat === "xdr"));
       customizer.querySelectorAll("[data-tc-tenant]").forEach((b) => b.classList.toggle("active", b.dataset.tcTenant === "single"));
       customizer.querySelectorAll("[data-tc-detail]").forEach((b) => b.classList.toggle("active", b.dataset.tcDetail === "default"));
+      customizer.querySelectorAll("[data-tc-scope]").forEach((b) => b.classList.toggle("active", b.dataset.tcScope === "all"));
       applyUpdate();
     });
   }

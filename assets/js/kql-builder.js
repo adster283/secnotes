@@ -162,6 +162,7 @@
     tenant: "single",     // "single" | "multi"
     detail: "summary",    // "quick" | "summary" | "full"
     lookback: "30d",      // "7d" | "30d" | "90d"
+    deviceScope: "all",   // "all" | "win-servers" | "all-servers"
     includeVersions: true,
     includeTopCves: true,
     includeIocs: true,
@@ -314,7 +315,7 @@
   const syncShareUrl = () => {
     try {
       const u = new URL(window.location.href);
-      ["cve", "cves", "tech", "mode", "platform", "tenant", "detail", "lookback"].forEach((k) => u.searchParams.delete(k));
+      ["cve", "cves", "tech", "mode", "platform", "tenant", "detail", "lookback", "scope"].forEach((k) => u.searchParams.delete(k));
       if (state.target === "cve" && state.cves.length) {
         if (state.cves.length === 1) u.searchParams.set("cve", state.cves[0]);
         else u.searchParams.set("cves", state.cves.join(","));
@@ -329,6 +330,7 @@
       u.searchParams.set("tenant", state.tenant);
       u.searchParams.set("detail", state.detail);
       u.searchParams.set("lookback", state.lookback);
+      if (state.deviceScope && state.deviceScope !== "all") u.searchParams.set("scope", state.deviceScope);
       window.history.replaceState({}, "", u.toString());
     } catch (_) {}
   };
@@ -659,7 +661,6 @@
     };
     const cves = isCveTarget ? (state.cves.length ? state.cves : intel.cves || []) : [];
     const isBulk = cves.length > 1;
-
     const software = uniq(isCveTarget ? (intel.software || []) : state.techSoftware);
     const binaries = uniq(isCveTarget ? (intel.binaries || []) : state.techBinaries);
     const alertTerms = uniq(isCveTarget ? cves : (state.techAlerts.length ? state.techAlerts : software.slice(0, 6)));
@@ -669,322 +670,35 @@
     const keywords = uniq([...(isCveTarget ? intel.nucleiPaths || [] : []), ...state.extraIocs.keywords]);
     const fixedSummary = isCveTarget ? (intel.fixedSummary || []) : [];
 
-    if (isCveTarget && !cves.length) {
-      return "// Enter a CVE ID (e.g. CVE-2025-29927) or paste an advisory above to generate your KQL query.";
-    }
-    if (!isCveTarget && !software.length && !binaries.length) {
-      return "// Choose a software/tech preset or enter at least one software keyword above.";
-    }
-
     const baseLabel = isCveTarget
-      ? (isBulk ? `Bulk-${cves.length}-CVEs` : cves[0])
+      ? (isBulk ? `Bulk-${cves.length}-CVEs` : (cves[0] || "CVE"))
       : (state.techLabel || "Custom-Software");
     lastFilename = `${baseLabel}-${state.detail}.kql`;
 
-    const lines = [];
-    lines.push(`// Name: ${baseLabel}-${state.detail === "quick" ? "Quick-List" : state.detail === "full" ? "Full-Investigation" : "Triage-Summary"}`);
-    if (isCveTarget) {
-      lines.push(`// Target CVEs (${cves.length}): ${cves.join(", ")}`);
-      if (fixedSummary.length) lines.push(`// Resolved Affected Tech & Fixed Versions: ${fixedSummary.slice(0, 4).join(" | ")}`);
-      if (intel.sources && intel.sources.length) lines.push(`// Live Intel Sources: ${intel.sources.join(", ")}`);
-    } else {
-      lines.push(`// Target Software / Tech: ${software.join(", ") || binaries.join(", ")}`);
-    }
-    lines.push(`// Platform: ${platLabel} | Lookback: ${state.lookback}`);
-    lines.push(`// *************************************************************************`);
-    lines.push(`let Lookback = ${state.lookback};`);
-    if (isCveTarget) {
-      lines.push(isBulk ? `let TargetCves = ${fmtDynamic(cves)};` : `let TargetCve = "${escKql(cves[0])}";`);
-    }
-    if (software.length && (state.includeVersions || !isCveTarget)) {
-      lines.push(`let TargetSoftware = ${fmtDynamic(software)};`);
-    }
-    if (binaries.length && (state.includeIocs || !isCveTarget)) {
-      lines.push(`let TargetBinaries = ${fmtDynamic(binaries)};`);
-    }
-    if (fixedSummary.length) {
-      lines.push(`let KnownFixedGuidance = "${escKql(fixedSummary.slice(0, 3).join(" | "))}";`);
-    }
-    if (state.includeIocs && ips.length) lines.push(`let KnownIocIPs = ${fmtDynamic(ips.slice(0, 50))};`);
-    if (state.includeIocs && domains.length) lines.push(`let KnownIocDomains = ${fmtDynamic(domains.slice(0, 50))};`);
-    if (state.includeIocs && hashes.length) lines.push(`let KnownIocHashes = ${fmtDynamic(hashes.slice(0, 50))};`);
-    if (state.includeIocs && keywords.length) lines.push(`let ExploitPaths = ${fmtDynamic(keywords.slice(0, 20))};`);
-    if (state.includeIocs) {
-      lines.push(`let SuspiciousChildren = dynamic(["cmd.exe", "powershell.exe", "pwsh.exe", "whoami.exe", "certutil.exe", "mshta.exe", "sh", "bash", "curl", "wget", "nc", "ncat"]);`);
-    }
-
-    const legs = [];
-
-    // Leg 1: TVM Vulnerability Confirmation (CVE ID match or Tech software match)
-    if (isCveTarget) {
-      legs.push([
-        `    DeviceTvmSoftwareVulnerabilities`,
-        `    | where ${isBulk ? "CveId in~ (TargetCves)" : "CveId =~ TargetCve"}`,
-        `    | project EventTime = datetime(null), DeviceId, DeviceName,`,
-        `              Kind = "TVM Confirmed CVE",`,
-        `              Value = strcat(CveId, " (", SoftwareName, " ", SoftwareVersion, ")"),`,
-        `              Severity = VulnerabilitySeverityLevel,`,
-        `              Detail = strcat(VulnerabilitySeverityLevel, " | Fix: ", RecommendedSecurityUpdate)`
-      ].join("\n"));
-    } else if (software.length) {
-      legs.push([
-        `    DeviceTvmSoftwareVulnerabilities`,
-        `    | where SoftwareName has_any (TargetSoftware)`,
-        `    | project EventTime = datetime(null), DeviceId, DeviceName,`,
-        `              Kind = "TVM Confirmed CVE",`,
-        `              Value = strcat(CveId, " (", SoftwareName, " ", SoftwareVersion, ")"),`,
-        `              Severity = VulnerabilitySeverityLevel,`,
-        `              Detail = strcat(VulnerabilitySeverityLevel, " | Fix: ", RecommendedSecurityUpdate)`
-      ].join("\n"));
-    }
-
-    // Leg 2: Installed Software & Version Inventory (catches hosts even before TVM flags the CVE!)
-    if (software.length && (state.includeVersions || !isCveTarget)) {
-      legs.push([
-        `    DeviceTvmSoftwareInventory`,
-        `    | where SoftwareName has_any (TargetSoftware)`,
-        `    | project EventTime = datetime(null), DeviceId, DeviceName,`,
-        `              Kind = "Installed Software Version",`,
-        `              Value = strcat(SoftwareName, " ", SoftwareVersion),`,
-        `              Severity = "",`,
-        `              Detail = strcat("Vendor: ", SoftwareVendor, " | OS: ", OSPlatform)`
-      ].join("\n"));
-    }
-
-    // Leg 3: Active Processes & Suspicious Child Shells
-    if (binaries.length && (state.includeIocs || !isCveTarget)) {
-      legs.push([
-        `    DeviceProcessEvents`,
-        `    | where ${tsCol} > ago(Lookback)`,
-        `    | extend IsTargetProc = FileName in~ (TargetBinaries)`,
-        state.includeIocs ? `    | extend IsSuspiciousChild = InitiatingProcessFileName in~ (TargetBinaries) and FileName in~ (SuspiciousChildren)` : `    | extend IsSuspiciousChild = false`,
-        `    | where IsTargetProc or IsSuspiciousChild`,
-        `    | project EventTime = ${tsCol}, DeviceId, DeviceName,`,
-        `              Kind = iff(IsSuspiciousChild, "Suspicious Child Shell", "Active Process"),`,
-        `              Value = FileName,`,
-        `              Severity = iff(IsSuspiciousChild, "Critical", ""),`,
-        `              Detail = strcat("Parent: ", InitiatingProcessFileName, " | Cmd: ", substring(ProcessCommandLine, 0, 180))`
-      ].join("\n"));
-    }
-
-    // Leg 4: Post-Exploitation Network / Hash IOCs
-    if (state.includeIocs && (ips.length || domains.length || keywords.length)) {
-      const nConds = [];
-      if (ips.length) nConds.push("RemoteIP in (KnownIocIPs)");
-      if (domains.length) nConds.push("RemoteUrl has_any (KnownIocDomains)");
-      if (keywords.length) nConds.push("RemoteUrl has_any (ExploitPaths)");
-      legs.push([
-        `    DeviceNetworkEvents`,
-        `    | where ${tsCol} > ago(Lookback) and (${nConds.join(" or ")})`,
-        `    | project EventTime = ${tsCol}, DeviceId, DeviceName,`,
-        `              Kind = "Post-Exploit IOC Hit",`,
-        `              Value = strcat(RemoteIP, ":", tostring(RemotePort), " ", RemoteUrl),`,
-        `              Severity = "Critical",`,
-        `              Detail = strcat("Proc: ", InitiatingProcessFileName, " | ", substring(InitiatingProcessCommandLine, 0, 160))`
-      ].join("\n"));
-    }
-    if (state.includeIocs && hashes.length) {
-      legs.push([
-        `    DeviceProcessEvents`,
-        `    | where ${tsCol} > ago(Lookback) and (SHA256 in~ (KnownIocHashes) or SHA1 in~ (KnownIocHashes) or MD5 in~ (KnownIocHashes))`,
-        `    | project EventTime = ${tsCol}, DeviceId, DeviceName,`,
-        `              Kind = "Post-Exploit IOC Hit",`,
-        `              Value = strcat(FileName, " [", coalesce(SHA256, SHA1, MD5), "]"),`,
-        `              Severity = "Critical",`,
-        `              Detail = substring(ProcessCommandLine, 0, 180)`
-      ].join("\n"));
-    }
-
-    // Leg 5: Related Defender Alerts
-    if (state.includeIocs && alertTerms.length) {
-      legs.push([
-        `    AlertInfo`,
-        `    | where ${tsCol} > ago(Lookback) and Title has_any (${fmtDynamic(alertTerms.slice(0, 10))})`,
-        `    | project AlertId, AlertTime = ${tsCol}, Title, Severity`,
-        `    | join kind=inner (AlertEvidence | where ${tsCol} > ago(Lookback) and isnotempty(DeviceId) | summarize by AlertId, DeviceId) on AlertId`,
-        `    | project EventTime = AlertTime, DeviceId, DeviceName = "",`,
-        `              Kind = "Active Defender Alert", Value = Title, Severity, Detail = strcat("Alert: ", AlertId, " | ", Severity)`
-      ].join("\n"));
-    }
-
-    lines.push(`let RawHits = ${legs.length > 1 ? `union\n${legs.map((l) => `(\n${l}\n)`).join(",\n")}` : legs[0].replace(/^    /gm, "")}`);
-    lines.push(`| where isnotempty(DeviceId);`);
-
-    // Materialize matched devices once so optional joins stay fast!
-    if (state.includeTopCves || state.includeNetwork) {
-      lines.push(`let CandidateDevices = materialize(RawHits | distinct DeviceId);`);
-    }
-
-    // Top 15 Defender CVEs per matched device
-    if (state.includeTopCves && state.detail !== "quick") {
-      lines.push(`let TopDeviceCves = DeviceTvmSoftwareVulnerabilities`);
-      lines.push(`    | where DeviceId in (CandidateDevices)`);
-      lines.push(`    | extend SevRank = case(VulnerabilitySeverityLevel =~ "Critical", 1, VulnerabilitySeverityLevel =~ "High", 2, VulnerabilitySeverityLevel =~ "Medium", 3, 4)`);
-      lines.push(`    | order by DeviceId asc, SevRank asc, CvssScore desc`);
-      lines.push(`    | summarize`);
-      lines.push(`        TopCves = make_set(strcat(CveId, " [", VulnerabilitySeverityLevel, " ", SoftwareName, "]"), 15),`);
-      lines.push(`        TotalCritHighCves = countif(VulnerabilitySeverityLevel in~ ("Critical", "High"))`);
-      lines.push(`      by DeviceId;`);
-    }
-
-    // Optional 7-day DeviceNetworkEvents Inbound / NAT Exposure & Notable Open Ports
-    if (state.includeNetwork && state.detail !== "quick") {
-      lines.push(`let NetworkExposure = DeviceNetworkEvents`);
-      lines.push(`    | where ${tsCol} > ago(7d) and DeviceId in (CandidateDevices)`);
-      lines.push(`    | where ActionType in ("InboundConnectionAccepted", "ListeningConnectionCreated")`);
-      lines.push(`    | extend IsPublicInbound = (ActionType == "InboundConnectionAccepted" and RemoteIPType == "Public")`);
-      lines.push(`    | extend IsNotablePort = LocalPort in (21, 22, 23, 25, 53, 135, 139, 445, 1433, 1521, 2375, 3306, 3389, 5432, 5900, 5985, 5986, 6379, 8000, 8080, 8443, 9200) or (LocalPort > 1024 and LocalPort < 49152)`);
-      lines.push(`    | summarize`);
-      lines.push(`        PublicInboundHits = countif(IsPublicInbound),`);
-      lines.push(`        PublicInboundIPs = make_set_if(RemoteIP, IsPublicInbound, 10),`);
-      lines.push(`        NotableOpenPorts = make_set_if(tostring(LocalPort), IsNotablePort, 15)`);
-      lines.push(`      by DeviceId;`);
-    }
-
-    lines.push(`RawHits`);
-    lines.push(`| summarize`);
-    lines.push(`    ObservedName = take_any(DeviceName),`);
-    lines.push(`    ConfirmedCveHits = countif(Kind == "TVM Confirmed CVE"),`);
-    lines.push(`    MatchedCves = make_set_if(Value, Kind == "TVM Confirmed CVE", 15),`);
-    lines.push(`    InstalledVersions = make_set_if(Value, Kind == "Installed Software Version", 15),`);
-    lines.push(`    IocHits = countif(Kind in ("Post-Exploit IOC Hit", "Suspicious Child Shell")),`);
-    lines.push(`    AlertHits = countif(Kind == "Active Defender Alert"),`);
-    lines.push(`    ActiveAlerts = make_set_if(Value, Kind == "Active Defender Alert", 10),`);
-    lines.push(`    LastActivity = max(EventTime),`);
-    lines.push(`    ActivityExamples = make_set_if(strcat(tostring(EventTime), " | ", Kind, " | ", Value, " | ", Detail), Kind != "Active Process", 15)`);
-    lines.push(`  by DeviceId`);
-
-    if (state.includeTopCves && state.detail !== "quick") {
-      lines.push(`| join kind=leftouter TopDeviceCves on DeviceId`);
-    }
-    if (state.includeNetwork && state.detail !== "quick") {
-      lines.push(`| join kind=leftouter NetworkExposure on DeviceId`);
-    }
-
-    // DeviceInfo join (also carries Tenancy when multi-tenant is enabled)
-    lines.push(`| join kind=leftouter (`);
-    lines.push(`    DeviceInfo`);
-    lines.push(`    | where ${tsCol} > ago(Lookback)`);
-    lines.push(`    | summarize arg_max(${tsCol}, *) by DeviceId`);
-    lines.push(`    | project DeviceId, InventoryName = DeviceName${isMulti ? `, Tenancy = ${tenantExpr}` : ""}, OSPlatform, OSVersionInfo, DeviceCategory, IsInternetFacing, ExposureLevel, PublicIP`);
-    lines.push(`) on DeviceId`);
-    lines.push(`| extend DeviceName = coalesce(InventoryName, ObservedName, DeviceId)`);
-
-    // --------------------------------------------------------------------------
-    // OUTPUT LEVEL 1: QUICK LIST (Minimal DeviceName + Tenancy + Matched Version/CVE)
-    // --------------------------------------------------------------------------
-    if (state.detail === "quick") {
-      lines.push(`| project DeviceName${isMulti ? ", Tenancy" : ""}, ConfirmedCveHits, MatchedCves, InstalledVersions${fixedSummary.length ? ", KnownFixedGuidance" : ""}`);
-      lines.push(`| order by ConfirmedCveHits desc, DeviceName asc`);
-      return lines.join("\n");
-    }
-
-    // Compute PriorityTier + Dynamic Plain-English TriageSummary Sentence
-    lines.push(`| extend LegacyOS = OSPlatform in~ ("WindowsServer2012", "WindowsServer2012R2", "WindowsServer2008", "WindowsServer2008R2", "Windows7", "Windows8", "Windows81"),`);
-    lines.push(`         IsVulnerable = ConfirmedCveHits > 0,`);
-    if (state.includeTopCves) lines.push(`         TotalCritHighCves = coalesce(TotalCritHighCves, 0),`);
-    if (state.includeNetwork) {
-      lines.push(`         PublicInboundHits = coalesce(PublicInboundHits, 0),`);
-      lines.push(`         IsExposed = (IsInternetFacing == true or coalesce(PublicInboundHits, 0) > 0),`);
-      lines.push(`         InternetExposure = case(coalesce(PublicInboundHits, 0) > 0, strcat("Yes (NAT/Inbound public traffic: ", PublicInboundHits, ")"), IsInternetFacing == true, "Yes (Defender)", isnull(IsInternetFacing), "Unknown", "No")`);
-    } else {
-      lines.push(`         IsExposed = (IsInternetFacing == true),`);
-      lines.push(`         InternetExposure = case(IsInternetFacing == true, "Yes", isnull(IsInternetFacing), "Unknown", "No")`);
-    }
-
-    lines.push(`| extend TriagePriority = case(`);
-    lines.push(`    IocHits > 0 or AlertHits > 0, "1 - CRITICAL: Active IOC hit, suspicious shell, or Defender alert",`);
-    lines.push(`    IsVulnerable and IsExposed, "2 - URGENT PATCH: Internet-exposed confirmed vulnerable device",`);
-    lines.push(`    IsVulnerable and (LegacyOS or ExposureLevel =~ "High"), "3 - ELEVATED: High-exposure or outdated OS vulnerable device",`);
-    lines.push(`    IsVulnerable, "4 - PATCH: Confirmed vulnerable internal device",`);
-    lines.push(`    IsExposed, "5 - AUDIT: Internet-exposed host with target software (verify version)",`);
-    lines.push(`    "6 - INFO: Target software present (verify version)"`);
-    lines.push(`)`);
-
-    // Plain-English TriageSummary sentence built dynamically ONLY from checks that hit!
-    const reasonParts = [
-      `iff(IsExposed, dynamic([${state.includeNetwork ? 'iff(PublicInboundHits > 0, "internet exposed (NAT/inbound traffic)", "internet exposed")' : '"internet exposed"'}]), dynamic([]))`,
-      `iff(LegacyOS, dynamic([strcat("outdated OS (", OSPlatform, ")")]), dynamic([]))`,
-      `iff(ConfirmedCveHits > 0, dynamic([strcat(tostring(ConfirmedCveHits), " confirmed target CVE(s)")]), dynamic([]))`,
-      state.includeTopCves ? `iff(TotalCritHighCves > 0, dynamic([strcat(tostring(TotalCritHighCves), " known critical/high device CVEs")]), dynamic([]))` : "",
-      `iff(IocHits > 0, dynamic([strcat(tostring(IocHits), " post-exploit IOC/shell hit(s)")]), dynamic([]))`,
-      `iff(AlertHits > 0, dynamic([strcat(tostring(AlertHits), " active Defender alert(s)")]), dynamic([]))`,
-      state.includeNetwork ? `iff(array_length(NotableOpenPorts) > 0, dynamic([strcat("notable ports: ", strcat_array(NotableOpenPorts, ","))]), dynamic([]))` : ""
-    ].filter(Boolean);
-
-    lines.push(`| extend TriageSummary = strcat(`);
-    lines.push(`    case(IocHits > 0 or AlertHits > 0, "Critical investigate", IsVulnerable and IsExposed, "Urgent patch", IsVulnerable, "Patch required", "Audit"),`);
-    lines.push(`    ": ",`);
-    lines.push(`    iff(array_length(array_concat(${reasonParts.join(", ")})) > 0, strcat_array(array_concat(${reasonParts.join(", ")}), ", "), "target software detected — verify version")`);
-    lines.push(`)`);
-
-    // --------------------------------------------------------------------------
-    // OUTPUT LEVEL 2: TRIAGE SUMMARY (Concise Priority + TriageSummary + Top 15 CVEs)
-    // --------------------------------------------------------------------------
-    if (state.detail === "summary") {
-      const cols = [
-        "TriagePriority",
-        "TriageSummary",
-        "DeviceName",
-        isMulti ? "Tenancy" : "",
-        "InternetExposure",
-        "OSPlatform",
-        "LegacyOS",
-        "InstalledVersions",
-        fixedSummary.length ? "KnownFixedGuidance" : "",
-        "MatchedCves",
-        state.includeTopCves ? "TopCves" : "",
-        state.includeNetwork ? "NotableOpenPorts" : "",
-        "ActiveAlerts"
-      ].filter(Boolean);
-      lines.push(`| project ${cols.join(", ")}`);
-      lines.push(`| order by TriagePriority asc, ConfirmedCveHits desc`);
-      return lines.join("\n");
-    }
-
-    // --------------------------------------------------------------------------
-    // OUTPUT LEVEL 3: FULL INVESTIGATION DUMP
-    // --------------------------------------------------------------------------
-    const fullCols = [
-      "TriagePriority",
-      "TriageSummary",
-      "DeviceName",
-      isMulti ? "Tenancy" : "",
-      "DeviceId",
-      "OSPlatform",
-      "OSVersionInfo",
-      "DeviceCategory",
-      "InternetExposure",
-      "PublicIP",
-      "ExposureLevel",
-      "LegacyOS",
-      "InstalledVersions",
-      fixedSummary.length ? "KnownFixedGuidance" : "",
-      "MatchedCves",
-      state.includeTopCves ? "TopCves" : "",
-      state.includeNetwork ? "NotableOpenPorts" : "",
-      state.includeNetwork ? "PublicInboundIPs" : "",
-      "ActiveAlerts",
-      "IocHits",
-      "LastActivity",
-      "ActivityExamples"
-    ].filter(Boolean);
-    lines.push(`| project ${fullCols.join(", ")}`);
-    lines.push(`| order by TriagePriority asc, IocHits desc, ConfirmedCveHits desc`);
-    return lines.join("\n");
+    return window.SecKqlEngine.buildUnifiedExposureQuery({
+      target: isCveTarget ? "cve" : "tech",
+      detail: state.detail,
+      platform: state.platform,
+      tenant: state.tenant,
+      lookback: state.lookback,
+      deviceScope: state.deviceScope,
+      includeVersions: state.includeVersions,
+      includeTopCves: state.includeTopCves,
+      includeIocs: state.includeIocs,
+      includeNetwork: state.includeNetwork,
+      cves,
+      software,
+      binaries,
+      alertTerms,
+      ips,
+      domains,
+      hashes,
+      keywords,
+      fixedSummary,
+      sources: isCveTarget ? (intel.sources || []) : [],
+      label: baseLabel
+    });
   };
-
-  // Syntax highlighter
-  const highlightKql = (code) =>
-    code.split("\n").map((line) => {
-      const trimmed = line.trimStart();
-      if (trimmed.startsWith("//")) return `<span class="kql-cmt">${escHtml(line)}</span>`;
-      let out = escHtml(line);
-      out = out.replace(/(&quot;(?:[^&]|&(?!quot;))*?&quot;)/g, '<span class="kql-str">$1</span>');
-      out = out.replace(/\b(let|union|where|project|summarize|extend|join|order by|distinct|coalesce|strcat|strcat_array|array_concat|make_set|make_set_if|countif|take_any|arg_max|iff|case|ago|dynamic|materialize|column_ifexists|tostring|isnull|isnotempty|has_any|in~|in|and|or|by|on|asc|desc|kind=leftouter|kind=inner)\b/g, '<span class="kql-kw">$1</span>');
-      out = out.replace(/\b(DeviceTvmSoftwareVulnerabilities|DeviceTvmSoftwareInventory|DeviceNetworkEvents|DeviceProcessEvents|DeviceFileEvents|DeviceInfo|AlertInfo|AlertEvidence|UrlClickEvents)\b/g, '<span class="kql-tbl">$1</span>');
-      return out;
-    }).join("\n");
 
   const renderOutput = () => {
     lastKql = buildKql();
@@ -994,7 +708,8 @@
     const platStr = state.platform === "sentinel" ? "Sentinel" : "Defender XDR";
     const tenStr = state.tenant === "multi" ? "Multi-Tenant" : "Single-Tenant";
     const detStr = state.detail === "quick" ? "Quick List" : state.detail === "full" ? "Full Dump" : "Triage Summary";
-    $("kb-stat-platform").textContent = `${platStr} · ${tenStr} · ${detStr} · ${state.lookback}`;
+    const scopeStr = state.deviceScope === "win-servers" ? "Win Servers" : state.deviceScope === "all-servers" ? "All Servers" : "All Devices";
+    $("kb-stat-platform").textContent = `${platStr} · ${tenStr} · ${detStr} · ${scopeStr} · ${state.lookback}`;
     syncShareUrl();
   };
 
@@ -1394,6 +1109,14 @@
       renderOutput();
     });
   });
+  document.querySelectorAll("[data-scope]").forEach((b) => {
+    b.addEventListener("click", () => {
+      document.querySelectorAll("[data-scope]").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active");
+      state.deviceScope = b.dataset.scope || "all";
+      renderOutput();
+    });
+  });
 
   $("kb-opt-versions").addEventListener("change", (e) => { state.includeVersions = e.target.checked; renderOutput(); });
   $("kb-opt-topcves").addEventListener("change", (e) => { state.includeTopCves = e.target.checked; renderOutput(); });
@@ -1471,6 +1194,11 @@
   if (["7d", "30d", "90d"].includes(pLook)) {
     state.lookback = pLook;
     document.querySelectorAll("[data-lookback]").forEach((b) => b.classList.toggle("active", b.dataset.lookback === pLook));
+  }
+  const pScope = (params.get("scope") || "").toLowerCase();
+  if (["all", "win-servers", "all-servers"].includes(pScope)) {
+    state.deviceScope = pScope;
+    document.querySelectorAll("[data-scope]").forEach((b) => b.classList.toggle("active", b.dataset.scope === pScope));
   }
 
   const pMode = (params.get("mode") || "").toLowerCase();

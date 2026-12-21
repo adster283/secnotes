@@ -22,6 +22,110 @@
     "127.0.0.255"
   ]);
 
+  const DMARC_REPORT_PROVIDERS = [
+    ["dmarcian.com", "dmarcian"],
+    ["agari.com", "Agari (Fortra)"],
+    ["valimail.com", "Valimail"],
+    ["proofpoint.com", "Proofpoint"],
+    ["mimecast.com", "Mimecast"],
+    ["easydmarc.us", "EasyDMARC"],
+    ["easydmarc.com", "EasyDMARC"],
+    ["powerdmarc.com", "PowerDMARC"],
+    ["postmarkapp.com", "Postmark DMARC"],
+    ["uriports.com", "URIports"],
+    ["cloudflare.com", "Cloudflare DMARC"],
+    ["redsift.io", "Red Sift OnDMARC"],
+    ["ondmarc.com", "Red Sift OnDMARC"],
+    ["dmarcly.com", "DMARCly"],
+    ["sendmarc.com", "Sendmarc"],
+    ["mxtoolbox.com", "MXToolbox"],
+    ["barracuda.com", "Barracuda"],
+    ["google.com", "Google"],
+    ["microsoft.com", "Microsoft"]
+  ];
+
+  const detectDmarcProvider = (targetDomain, selfDomain) => {
+    const d = String(targetDomain || "").toLowerCase().replace(/\.$/, "");
+    if (!d) return "Unknown";
+    if (d === selfDomain || d.endsWith(`.${selfDomain}`)) return "Internal / Self-Hosted";
+    for (const [suffix, name] of DMARC_REPORT_PROVIDERS) {
+      if (d === suffix || d.endsWith(`.${suffix}`)) return name;
+    }
+    return "External / Third-Party";
+  };
+
+  const parseDmarcUriList = (rawVal, selfDomain) => {
+    if (!rawVal) return [];
+    return String(rawVal)
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((raw) => {
+        const [uriPart, sizeLimit = ""] = raw.split("!");
+        const cleanUri = uriPart.trim();
+        const m = /^mailto:([^@,\s]+@([a-z0-9.-]+))$/i.exec(cleanUri);
+        if (!m) {
+          return { raw, address: cleanUri, targetDomain: "", sizeLimit: sizeLimit.trim(), validMailto: false, isExternal: false, provider: "Invalid URI" };
+        }
+        const address = m[1];
+        const targetDomain = m[2].toLowerCase().replace(/\.$/, "");
+        const isExternal = Boolean(targetDomain && targetDomain !== selfDomain && !targetDomain.endsWith(`.${selfDomain}`));
+        return {
+          raw,
+          address,
+          targetDomain,
+          sizeLimit: sizeLimit.trim(),
+          validMailto: true,
+          isExternal,
+          provider: detectDmarcProvider(targetDomain, selfDomain)
+        };
+      });
+  };
+
+  const formatInterval = (sec) => {
+    const n = Number(sec);
+    if (!Number.isFinite(n) || n <= 0) return "24h (86400s default)";
+    if (n % 86400 === 0) return `${n / 86400}d (${n}s)`;
+    if (n % 3600 === 0) return `${n / 3600}h (${n}s)`;
+    if (n % 60 === 0) return `${n / 60}m (${n}s)`;
+    return `${n}s`;
+  };
+
+  const decodeDmarcFo = (foRaw) => {
+    const fo = String(foRaw || "0").toLowerCase();
+    const parts = fo.split(":").map((s) => s.trim()).filter(Boolean);
+    const map = {
+      "0": "0 (both SPF & DKIM fail — default)",
+      "1": "1 (either SPF or DKIM fails)",
+      "d": "d (DKIM evaluation fails)",
+      "s": "s (SPF evaluation fails)"
+    };
+    return parts.length ? parts.map((p) => map[p] || p).join(" · ") : map["0"];
+  };
+
+  const parseDmarcReporting = (dmarc, selfDomain) => {
+    const ruaRaw = (dmarc.match(/\brua\s*=\s*([^;]+)/i) || [])[1]?.trim() || "";
+    const rufRaw = (dmarc.match(/\bruf\s*=\s*([^;]+)/i) || [])[1]?.trim() || "";
+    const riRaw = (dmarc.match(/\bri\s*=\s*(\d+)/i) || [])[1] || "";
+    const foRaw = (dmarc.match(/\bfo\s*=\s*([^;\s]+)/i) || [])[1] || "";
+    const rfRaw = (dmarc.match(/\brf\s*=\s*([^;\s]+)/i) || [])[1] || "afrf";
+    const rua = parseDmarcUriList(ruaRaw, selfDomain);
+    const ruf = parseDmarcUriList(rufRaw, selfDomain);
+    const riSec = riRaw ? Number(riRaw) : 86400;
+    return {
+      ruaRaw,
+      rufRaw,
+      rua,
+      ruf,
+      riSec,
+      riHuman: formatInterval(riSec),
+      fo: foRaw,
+      foHuman: decodeDmarcFo(foRaw),
+      rf: rfRaw,
+      enabled: rua.some((r) => r.validMailto) || ruf.some((r) => r.validMailto)
+    };
+  };
+
   const RECORD_GUIDES = {
     mx: {
       title: "MX Records (Mail Exchanger)",
@@ -481,25 +585,25 @@
       const dmarcRuf = (dmarc.match(/\bruf\s*=\s*([^;]+)/i) || [])[1]?.trim() || "";
       const dmarcFo = (dmarc.match(/\bfo\s*=\s*([^;\s]+)/i) || [])[1] || "";
       const dmarcRi = (dmarc.match(/\bri\s*=\s*(\d+)/i) || [])[1] || "";
+      const dmarcReporting = parseDmarcReporting(dmarc, domain);
 
-      // Secondary checks: SPF recursion, external rua auth, DANE TLSA, MX IP resolution & permissive RBLs
-      const extRuaDomains = [];
-      if (dmarcRua) {
-        for (const m of dmarcRua.matchAll(/mailto:[^@,\s]+@([a-z0-9.-]+)/gi)) {
-          const rd = m[1].toLowerCase().replace(/\.$/, "");
-          if (rd && rd !== domain && !rd.endsWith(`.${domain}`)) extRuaDomains.push(rd);
-        }
-      }
+      // Secondary checks: SPF recursion, external rua/ruf auth, DANE TLSA, MX IP resolution & permissive RBLs
+      const extReportDomains = Array.from(new Set(
+        [...dmarcReporting.rua, ...dmarcReporting.ruf]
+          .filter((r) => r.validMailto && r.isExternal && r.targetDomain)
+          .map((r) => r.targetDomain)
+      )).slice(0, 6);
 
       const [spfAnalysis, tlsaRecs, mxIps, extRuaAuth] = await Promise.all([
         spf ? countSpfLookups(spf) : Promise.resolve({ count: 0, voidCount: 0, includes: [], hasPtr: false, broadCidrs: [], deadAfterAll: false, hasRedirectWithAll: false, usesAOrMx: false }),
         primaryMxHost ? doh(`_25._tcp.${primaryMxHost}`, "TLSA") : Promise.resolve([]),
         primaryMxHost ? doh(primaryMxHost, "A") : Promise.resolve([]),
-        Promise.all(Array.from(new Set(extRuaDomains)).slice(0, 3).map(async (ext) => {
+        Promise.all(extReportDomains.map(async (ext) => {
           const txts = await doh(`${domain}._report._dmarc.${ext}`, "TXT");
           return { ext, authorized: txts.some((t) => /^v=DMARC1\b/i.test(t)) };
         }))
       ]);
+      const extAuthMap = new Map(extRuaAuth.map((x) => [x.ext, x.authorized]));
 
       const rblIps = Array.from(new Set([...mxIps, ...aRes].filter(isPublicIpv4))).slice(0, 3);
       const rblTasks = [
@@ -604,12 +708,19 @@
         if (dmarc && (dmarcAspf === "s" || dmarcAdkim === "s")) {
           addHint("warn", `Strict DMARC Alignment (${dmarcAspf === "s" ? "aspf=s " : ""}${dmarcAdkim === "s" ? "adkim=s" : ""})`, "Strict alignment requires an exact domain match — verify subdomains and 3rd-party SaaS senders don't fail alignment.");
         }
-        if (dmarc && !dmarcRua) {
-          addHint("warn", "Missing DMARC Aggregate Reporting (`rua=`)", "Without `rua=`, you have zero visibility into legitimate senders or spoofing attempts.");
+        if (dmarc && !dmarcReporting.rua.some((r) => r.validMailto)) {
+          addHint("warn", "DMARC Aggregate Reporting Disabled (`rua=` Missing/Invalid)", "Without a valid `rua=mailto:...` target, you have zero visibility into legitimate senders or spoofing attempts.");
+        } else if (dmarc) {
+          const ruaDesc = dmarcReporting.rua.filter((r) => r.validMailto).map((r) => `${r.address} (${r.provider})`).join(", ");
+          addHint("ok", `DMARC Reporting Enabled (${dmarcReporting.rua.filter((r) => r.validMailto).length} aggregate target${dmarcReporting.rua.filter((r) => r.validMailto).length === 1 ? "" : "s"})`, `Reports sent every ${dmarcReporting.riHuman} to: ${ruaDesc}.`);
+        }
+        const invalidUris = [...dmarcReporting.rua, ...dmarcReporting.ruf].filter((r) => !r.validMailto);
+        if (invalidUris.length > 0) {
+          addHint("warn", `Invalid DMARC Reporting URI (${invalidUris.length})`, `Non-mailto or malformed reporting URI(s): ${invalidUris.map((r) => r.raw).join(", ")}.`);
         }
         for (const ext of extRuaAuth) {
           if (!ext.authorized) {
-            addHint("warn", `External DMARC Report Target Unverified (${ext.ext})`, `No authorization TXT record found at ${domain}._report._dmarc.${ext.ext} — receivers may discard aggregate reports.`);
+            addHint("warn", `External DMARC Report Target Unverified (${ext.ext})`, `No authorization TXT record found at ${domain}._report._dmarc.${ext.ext} — receivers may discard aggregate/forensic reports.`);
           }
         }
         if (dmarc && (dmarcP === "quarantine" || dmarcP === "reject") && dkimFound.length === 0) {
@@ -674,6 +785,7 @@
         el("span", { class: "badge badge-cyan" }, `📬 ${provider}`),
         el("span", { class: `badge ${spf && spfAnalysis.count <= 10 && spfAnalysis.voidCount <= 2 ? "badge-accent" : "badge-danger"}` }, `SPF: ${spf ? `${spfAnalysis.count}/10` : "Missing"}`),
         el("span", { class: `badge ${dmarcP === "reject" || dmarcP === "quarantine" ? "badge-accent" : dmarc ? "badge-warn" : "badge-danger"}` }, `DMARC: ${dmarcP ? `p=${dmarcP}` : "Missing"}`),
+        dmarc ? el("span", { class: `badge ${dmarcReporting.enabled ? "badge-accent" : "badge-warn"}` }, dmarcReporting.enabled ? `Reports: Enabled (${dmarcReporting.rua.filter((r) => r.validMailto).length + dmarcReporting.ruf.filter((r) => r.validMailto).length})` : "Reports: Disabled") : null,
         el("span", { class: `badge ${dkimFound.length ? "badge-accent" : isParkedLockedDown ? "badge-muted" : "badge-muted"}` }, `DKIM: ${dkimFound.length ? `${dkimFound.length} selector(s)` : isParkedLockedDown ? "N/A (parked)" : "Not found"}`),
         el("span", { class: `badge ${mtaSts ? "badge-accent" : "badge-muted"}` }, `MTA-STS: ${mtaSts ? "Yes" : "No"}`),
         el("span", { class: `badge ${dnssecSigned ? "badge-accent" : "badge-muted"}` }, `DNSSEC: ${dnssecSigned ? "Signed" : "Unsigned"}`),
@@ -785,10 +897,51 @@
         (spf ? `\nVoid lookups: ${spfAnalysis.voidCount}/2` : "");
 
       const dmarcMeta = dmarc
-        ? `${dmarc}\n\nAlignment: adkim=${dmarcAdkim} (${dmarcAdkim === "s" ? "Strict" : "Relaxed"}) · aspf=${dmarcAspf} (${dmarcAspf === "s" ? "Strict" : "Relaxed"}) · pct=${dmarcPct}%` +
-          (dmarcRuf ? `\nRUF: ${dmarcRuf}` : "") +
-          (extRuaAuth.length ? `\nExternal RUA auth: ${extRuaAuth.map((x) => `${x.ext} (${x.authorized ? "verified" : "missing _report._dmarc"})`).join(", ")}` : "")
+        ? `${dmarc}\n\nAlignment: adkim=${dmarcAdkim} (${dmarcAdkim === "s" ? "Strict" : "Relaxed"}) · aspf=${dmarcAspf} (${dmarcAspf === "s" ? "Strict" : "Relaxed"}) · pct=${dmarcPct}%`
         : "";
+
+      const renderReportTargets = (items) => {
+        if (!items.length) return el("div", { class: "metric-dim mono", style: "font-size:0.74rem;" }, "None configured");
+        return el("div", { class: "dns-rbl-grid" }, ...items.map((r) => {
+          const authState = !r.validMailto
+            ? { cls: "badge-danger", txt: "Invalid URI" }
+            : !r.isExternal
+              ? { cls: "badge-cyan", txt: "Internal" }
+              : extAuthMap.get(r.targetDomain)
+                ? { cls: "badge-accent", txt: "✓ Authorized" }
+                : { cls: "badge-warn", txt: "⚠ Missing _report._dmarc" };
+          return el("div", { class: "dns-rbl-row" },
+            el("span", { class: "mono", style: "word-break:break-all;" },
+              el("strong", null, r.address),
+              r.sizeLimit ? el("span", { class: "metric-dim" }, ` (max ${r.sizeLimit})`) : null
+            ),
+            el("span", { style: "display:inline-flex; gap:0.3rem; flex-wrap:wrap; align-items:center;" },
+              el("span", { class: "badge badge-muted" }, r.provider),
+              el("span", { class: `badge ${authState.cls}` }, authState.txt)
+            )
+          );
+        }));
+      };
+
+      const dmarcReportingPanel = dmarc
+        ? el("div", { class: "dns-dmarc-reporting" },
+            el("div", { style: "display:flex; align-items:center; justify-content:space-between; gap:0.4rem; flex-wrap:wrap; margin-bottom:0.4rem;" },
+              el("strong", { style: "font-size:0.8rem;" }, "DMARC Reporting Configuration"),
+              el("span", { class: `badge ${dmarcReporting.enabled ? "badge-accent" : "badge-warn"}` }, dmarcReporting.enabled ? "Reporting Enabled" : "Reporting Disabled")
+            ),
+            el("div", { class: "dns-report-group" },
+              el("div", { class: "mono metric-dim", style: "font-size:0.71rem;" }, `AGGREGATE REPORTS (rua=) · Interval: ${dmarcReporting.riHuman}`),
+              renderReportTargets(dmarcReporting.rua)
+            ),
+            el("div", { class: "dns-report-group", style: "margin-top:0.5rem;" },
+              el("div", { class: "mono metric-dim", style: "font-size:0.71rem;" }, `FORENSIC REPORTS (ruf=) · Trigger: ${dmarcReporting.foHuman} · Format: ${dmarcReporting.rf}`),
+              renderReportTargets(dmarcReporting.ruf),
+              dmarcReporting.ruf.length > 0
+                ? el("div", { class: "metric-dim", style: "font-size:0.71rem; margin-top:0.25rem;" }, "Note: Major receivers (Gmail, Microsoft, Yahoo) rarely send forensic failure reports due to privacy.")
+                : null
+            )
+          )
+        : null;
 
       const rblBadge = rblListed.length > 0
         ? { text: `${rblListed.length} listed`, cls: "badge-danger" }
@@ -797,7 +950,7 @@
       replace($("ed-records"),
         makeCard("MX Records", { text: isNullMx ? "Null MX (0 .)" : `${mx.length} record(s)`, cls: mx.length ? "badge-cyan" : "badge-muted" }, mx.join("\n"), "mx"),
         makeCard("SPF (TXT)", { text: spf ? `${spfAnalysis.count}/10 · ${spfAnalysis.voidCount}/2 void` : "Missing", cls: spf && spfAnalysis.count <= 10 && spfAnalysis.voidCount <= 2 ? "badge-accent" : "badge-danger" }, spfText, "spf"),
-        makeCard("DMARC (_dmarc)", { text: dmarcP ? `p=${dmarcP}` : "Missing", cls: dmarcP === "reject" || dmarcP === "quarantine" ? "badge-accent" : dmarc ? "badge-warn" : "badge-danger" }, dmarcMeta, "dmarc"),
+        makeCard("DMARC (_dmarc)", { text: dmarcP ? `p=${dmarcP}` : "Missing", cls: dmarcP === "reject" || dmarcP === "quarantine" ? "badge-accent" : dmarc ? "badge-warn" : "badge-danger" }, dmarcMeta, "dmarc", dmarcReportingPanel),
         makeCard("DKIM Selectors", { text: dkimFound.length ? `${dkimFound.length} found` : "None matched", cls: dkimFound.length ? "badge-accent" : "badge-muted" }, dkimText, "dkim"),
         makeCard("MTA-STS & TLS-RPT", { text: mtaSts ? "Configured" : "Not set", cls: mtaSts ? "badge-accent" : "badge-muted" }, [mtaSts ? `_mta-sts: ${mtaSts}` : "_mta-sts: (not set)", tlsRpt ? `_smtp._tls: ${tlsRpt}` : "_smtp._tls: (not set)"].join("\n"), "mtasts"),
         makeCard("DANE, DNSSEC & NS", { text: dnssecSigned ? (tlsaRecs.length ? "DNSSEC + DANE" : "DNSSEC Signed") : "Unsigned", cls: dnssecSigned ? "badge-accent" : "badge-muted" }, [
